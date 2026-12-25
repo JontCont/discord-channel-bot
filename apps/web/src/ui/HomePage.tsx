@@ -23,7 +23,7 @@ import { MOCK_GUILD_ID } from '../mock-constants'
 import { DisplayControls } from './DisplayControls'
 
 type FeatureKey = 'voice' | 'party' | 'skills' | 'leveling' | 'intro' | 'console'
-type CommandGroupKey = 'general' | 'voice' | 'party' | 'skills' | 'leveling'
+type CommandGroupKey = 'general' | 'voice' | 'skills' | 'leveling'
 
 interface FeatureCardMeta {
   key: FeatureKey
@@ -34,7 +34,7 @@ interface FeatureCardMeta {
 
 const FEATURE_CARDS: FeatureCardMeta[] = [
   { key: 'voice', icon: Volume2, accent: 'indigo', commandSample: '/setup-voice · /setup-private' },
-  { key: 'party', icon: Users, accent: 'teal', commandSample: '/party setup · /party create' },
+  { key: 'party', icon: Users, accent: 'teal', commandSample: 'UI Panel · @Bot 開房' },
   { key: 'skills', icon: Tag, accent: 'violet', commandSample: '/skill create · /skill panel' },
   { key: 'leveling', icon: Trophy, accent: 'amber', commandSample: '/daily · /rank · /leaderboard' },
   { key: 'intro', icon: UserPlus, accent: 'rose', commandSample: '/setup-introduction' },
@@ -50,11 +50,6 @@ const COMMAND_GROUPS: Record<CommandGroupKey, Array<{ usage: string; descKey: st
     { usage: '/setup-private', descKey: 'settings.slash.commands.setup_private' },
     { usage: '/voice-invite <user>', descKey: 'settings.slash.commands.voice_invite' },
     { usage: '/fix-private-perms', descKey: 'settings.slash.commands.fix_private_perms' },
-  ],
-  party: [
-    { usage: '/party setup', descKey: 'settings.slash.commands.party_setup' },
-    { usage: '/party create', descKey: 'settings.slash.commands.party_create' },
-    { usage: '/party list', descKey: 'settings.slash.commands.party_list' },
   ],
   skills: [
     { usage: '/skill create <name> [emoji]', descKey: 'settings.slash.commands.skill_create' },
@@ -372,7 +367,7 @@ export function HomePage() {
 
           <div className="home-commands-Explorer">
             <div className="home-commands-tabs" role="tablist" aria-label={t('home.commands.title')}>
-              {(['voice', 'party', 'skills', 'leveling', 'general'] as CommandGroupKey[]).map(
+              {(['voice', 'skills', 'leveling', 'general'] as CommandGroupKey[]).map(
                 (groupKey) => (
                   <button
                     key={groupKey}

@@ -7,7 +7,7 @@ from discord.ext import commands
 
 from models.guild_settings import GuildSettings
 from repository.skill_invite_repository import SkillInviteRepository
-from service.panel_service import find_panel_message, upsert_panel
+from service.panel_service import find_panel_message, resolve_text_channel, upsert_panel
 from service.skill_service import SkillService
 
 logger = logging.getLogger(__name__)
@@ -172,9 +172,7 @@ class SkillCommands(commands.GroupCog, name="skill"):
             self._refresh_tasks.pop(guild.id, None)
 
         settings = settings or await self.bot.guild_settings_service.get(guild.id)
-        channel = discord.utils.get(
-            guild.text_channels, name=settings.skill_panel_channel
-        )
+        channel = resolve_text_channel(guild, settings.skill_panel_channel)
         if not channel:
             return None
 
@@ -249,7 +247,12 @@ class SkillCommands(commands.GroupCog, name="skill"):
         if isinstance(channel, discord.CategoryChannel):
             return channel.name.startswith(settings.skill_prefix)
         if isinstance(channel, discord.TextChannel):
-            return channel.name == settings.skill_panel_channel
+            resolved = resolve_text_channel(
+                getattr(channel, "guild", None), settings.skill_panel_channel
+            )
+            if resolved is not None:
+                return getattr(channel, "id", None) == getattr(resolved, "id", None)
+            return channel.name == settings.skill_panel_channel.strip()
         return False
 
     def _is_skill_role_name(
@@ -361,9 +364,7 @@ class SkillCommands(commands.GroupCog, name="skill"):
         settings = await self.bot.guild_settings_service.get(guild.id)
         if not getattr(settings, "skills_enabled", True):
             return
-        channel = discord.utils.get(
-            guild.text_channels, name=settings.skill_panel_channel
-        )
+        channel = resolve_text_channel(guild, settings.skill_panel_channel)
         if channel is None or payload.channel_id != channel.id:
             return
         tracked_id = self._panel_message_ids.get(guild.id)

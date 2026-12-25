@@ -52,6 +52,7 @@ function defaultSettings(): GuildSettings {
     skill_panel_channel: '🎯｜社群入口',
     skill_panel_direct_join_skills: ['鍛造術', '遊戲術', '墨繪術'],
     party_enabled: true,
+    party_panel_channel: '',
     party_notification_channel: '400000000000000001',
     party_panel_title: '🎯 社群入口',
     party_panel_description: '選擇興趣湯技，或直接開房找夥伴。',

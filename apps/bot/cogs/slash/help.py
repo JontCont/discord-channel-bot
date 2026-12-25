@@ -6,6 +6,13 @@ from models.guild_settings import GuildSettings
 from config import BOT_PREFIX
 
 
+def _format_channel_ref(value: str) -> str:
+    cleaned = (value or "").strip()
+    if cleaned.isdigit():
+        return f"<#{cleaned}>"
+    return f"#{cleaned}"
+
+
 def _get_help_embed(
     settings: GuildSettings, category: str = "overview"
 ) -> discord.Embed:
@@ -107,7 +114,7 @@ def _get_help_embed(
                 f"　 4. 建立文字聊天室（`#<名稱>-聊天`）\n"
                 f"　 5. 建立自動語音觸發頻道（`{settings.auto_voice_trigger}`）\n"
                 "　 6. 生成 8 碼邀請碼並私訊給建立者\n"
-                f"　 7. 自動更新 **#{settings.skill_panel_channel}** 互動面板\n"
+                f"　 7. 自動更新 **{_format_channel_ref(settings.skill_panel_channel)}** 互動面板\n"
                 "• `/skill delete <名稱>` — 刪除指定湯技的身分組、分類、全部專屬頻道與邀請碼\n"
                 "• `/skill info <名稱> [regenerate]` — 查看湯技邀請碼、身分組與分類資訊（可選重新產生）\n"
                 "• `/skill regen <名稱>` — 為指定湯技重新產生新的邀請碼（舊碼作廢）\n"
@@ -116,7 +123,7 @@ def _get_help_embed(
             ),
             inline=False,
         )
-        embed.set_footer(text=f"💡 機器人啟動時會自動在 #{settings.skill_panel_channel} 頻道維護互動面板")
+        embed.set_footer(text=f"💡 機器人啟動時會自動維護湯技互動面板")
         return embed
 
     if category in ("leveling", "level", "等級", "活躍"):
@@ -245,7 +252,7 @@ def _get_help_embed(
     )
     embed.add_field(
         name="🏷️ 湯技角色與頻道 (`/help skill`)",
-        value=f"一鍵建立湯技身分組、分類、論壇討論區、聊天頻道與語音觸發；支援邀請碼與 **#{settings.skill_panel_channel}** 按鈕面板。",
+        value=f"一鍵建立湯技身分組、分類、論壇討論區、聊天頻道與語音觸發；支援邀請碼與 **{_format_channel_ref(settings.skill_panel_channel)}** 按鈕面板。",
         inline=False,
     )
     embed.add_field(

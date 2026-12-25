@@ -64,6 +64,7 @@ const MODULE_FIELDS: Record<'voice' | 'skills' | 'roomPanel' | 'leveling' | 'rss
   ],
   roomPanel: [
     'party_enabled',
+    'party_panel_channel',
     'party_notification_channel',
     'party_panel_title',
     'party_panel_description',
@@ -91,7 +92,6 @@ const MODULE_FIELDS: Record<'voice' | 'skills' | 'roomPanel' | 'leveling' | 'rss
 const slashCommandGroups = [
   { key: 'general', commands: ['/help [category]', '/userinfo [user]', '/announce <title> <content>'] },
   { key: 'voice', commands: ['/voice-name <name>', '/voice-limit <limit>', '/voice-kick <user>', '/setup-voice', '/voice-invite <user>', '/setup-private', '/fix-private-perms'] },
-  { key: 'party', commands: ['/party setup', '/party create', '/party list'] },
   { key: 'skills', commands: ['/skill create <name> [emoji]', '/skill delete <name>', '/skill join <invite-code>', '/skill leave <name>', '/skill info <name> [regenerate]', '/skill regen <name>', '/skill list', '/skill setup', '/skill panel'] },
   { key: 'leveling', commands: ['/daily', '/rank [user]', '/leaderboard', '/level-preview', '/level-init'] },
 ] as const
@@ -243,6 +243,14 @@ export function SettingsPage() {
     MODULE_FIELDS[mod].some((field) => Boolean(errors[field]))
 
   const values = form.watch()
+  const selectedSkillPanelChannel = values.skill_panel_channel
+  const matchedSkillPanelChannel = channels.data?.find(
+    (ch) => ch.id === selectedSkillPanelChannel || ch.name === selectedSkillPanelChannel,
+  )
+  const selectedPartyPanelChannel = values.party_panel_channel ?? ''
+  const matchedPartyPanelChannel = channels.data?.find(
+    (ch) => ch.id === selectedPartyPanelChannel || ch.name === selectedPartyPanelChannel,
+  )
   const selectedNotificationChannel = values.party_notification_channel
   const matchedNotificationChannel = channels.data?.find(
     (ch) => ch.id === selectedNotificationChannel || ch.name === selectedNotificationChannel,
@@ -289,7 +297,9 @@ export function SettingsPage() {
       description: t('settings.sections.skills.description'),
       isEnabled: values.skills_enabled ?? true,
       pills: [
-        values.skill_panel_channel || '—',
+        matchedSkillPanelChannel
+          ? `#${matchedSkillPanelChannel.name}`
+          : values.skill_panel_channel || '—',
         t('settings.dashboard.activeSkillsCount', { count: directSkillsCount }),
         values.skill_prefix || '—',
       ],
@@ -301,11 +311,17 @@ export function SettingsPage() {
       description: t('settings.sections.roomPanel.description'),
       isEnabled: values.party_enabled ?? true,
       pills: [
+        matchedPartyPanelChannel
+          ? `#${matchedPartyPanelChannel.name}`
+          : selectedPartyPanelChannel ||
+            (matchedSkillPanelChannel
+              ? `#${matchedSkillPanelChannel.name}`
+              : values.skill_panel_channel) ||
+            '—',
         matchedNotificationChannel
           ? `#${matchedNotificationChannel.name}`
           : values.party_notification_channel || '—',
         values.party_panel_title || '—',
-        values.party_panel_create_label || '—',
       ],
     },
     {
@@ -687,7 +703,30 @@ export function SettingsPage() {
                       <input {...form.register('skill_prefix')} />
                     </Field>
                     <Field label={t('settings.fields.panelChannel')} error={inputError('skill_panel_channel')}>
-                      <input {...form.register('skill_panel_channel')} />
+                      <select {...form.register('skill_panel_channel')} disabled={channels.isLoading}>
+                        {channels.isLoading && (
+                          <option value={selectedSkillPanelChannel}>
+                            {t('settings.status.loadingCategories')}
+                          </option>
+                        )}
+                        {!channels.isLoading && selectedSkillPanelChannel && !matchedSkillPanelChannel && (
+                          <option value={selectedSkillPanelChannel}>
+                            {selectedSkillPanelChannel}
+                          </option>
+                        )}
+                        {channels.data?.map((channel) => {
+                          const optionValue =
+                            selectedSkillPanelChannel === channel.name ? channel.name : channel.id
+                          const label = channel.category
+                            ? `${channel.category} ／ #${channel.name}`
+                            : `#${channel.name}`
+                          return (
+                            <option key={channel.id} value={optionValue}>
+                              {label}
+                            </option>
+                          )
+                        })}
+                      </select>
                     </Field>
                     <Field
                       label={t('settings.fields.directJoinSkills')}
@@ -740,6 +779,39 @@ export function SettingsPage() {
                     <div className="module-disabled-banner">{t('common.disabledNotice')}</div>
                   )}
                   <div className="form-grid">
+                    <Field
+                      label={t('settings.fields.partyPanelChannel')}
+                      hint={t('settings.hints.partyPanelChannel')}
+                      error={inputError('party_panel_channel')}
+                    >
+                      <select {...form.register('party_panel_channel')} disabled={channels.isLoading}>
+                        <option value="">
+                          {t('settings.fields.partyPanelChannelFallback')}
+                        </option>
+                        {channels.isLoading && selectedPartyPanelChannel && (
+                          <option value={selectedPartyPanelChannel}>
+                            {t('settings.status.loadingCategories')}
+                          </option>
+                        )}
+                        {!channels.isLoading && selectedPartyPanelChannel && !matchedPartyPanelChannel && (
+                          <option value={selectedPartyPanelChannel}>
+                            {selectedPartyPanelChannel}
+                          </option>
+                        )}
+                        {channels.data?.map((channel) => {
+                          const optionValue =
+                            selectedPartyPanelChannel === channel.name ? channel.name : channel.id
+                          const label = channel.category
+                            ? `${channel.category} ／ #${channel.name}`
+                            : `#${channel.name}`
+                          return (
+                            <option key={channel.id} value={optionValue}>
+                              {label}
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </Field>
                     <Field
                       label={t('settings.fields.partyNotificationChannel')}
                       hint={t('settings.hints.partyNotificationChannel')}

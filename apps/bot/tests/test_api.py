@@ -26,6 +26,7 @@ class FakeSettings:
     auto_voice_limit: int = 8
     skill_panel_channel: str = "skills"
     skill_panel_title: str = "Skills"
+    party_panel_channel: str = ""
     party_panel_title: str = "Lobby"
     skill_prefix: str = "湯技："
     skills_enabled: bool = True
@@ -45,6 +46,7 @@ class FakeSettings:
             "skill_panel_channel": self.skill_panel_channel,
             "skill_panel_title": self.skill_panel_title,
             "skill_panel_direct_join_skills": ["Music"],
+            "party_panel_channel": self.party_panel_channel,
             "party_panel_title": self.party_panel_title,
             "xp_per_message_min": 1,
             "xp_per_message_max": 3,
@@ -70,7 +72,9 @@ class FakeSettingsService:
     ) -> FakeSettings:
         unknown = set(changes) - {
             "auto_voice_limit",
+            "skill_panel_channel",
             "skill_panel_title",
+            "party_panel_channel",
             "party_panel_title",
             "skill_prefix",
             "skills_enabled",
@@ -82,8 +86,12 @@ class FakeSettingsService:
             if type(changes["auto_voice_limit"]) is not int:
                 raise ValueError("auto_voice_limit must be an integer")
             settings.auto_voice_limit = changes["auto_voice_limit"]
+        if "skill_panel_channel" in changes:
+            settings.skill_panel_channel = changes["skill_panel_channel"]
         if "skill_panel_title" in changes:
             settings.skill_panel_title = changes["skill_panel_title"]
+        if "party_panel_channel" in changes:
+            settings.party_panel_channel = changes["party_panel_channel"]
         if "party_panel_title" in changes:
             settings.party_panel_title = changes["party_panel_title"]
         if "skill_prefix" in changes:
@@ -298,6 +306,66 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(res_title.status_code, 200)
         self.assertEqual(skill._refresh_panel.await_count, 3)
+        party._refresh_panel.assert_not_awaited()
+
+    async def test_switching_party_panel_channel_deletes_old_panel_and_refreshes_new(self):
+        import discord
+
+        self.authenticate()
+        skill = Mock(spec=SkillCommands)
+        skill._refresh_panel = AsyncMock()
+        party = Mock(spec=PartyCommands)
+        party._refresh_panel = AsyncMock()
+        self.bot.cogs = {"skill": skill, "party": party}
+        guild = self.bot.get_guild(100)
+
+        self.bot.user = Mock()
+        old_panel_msg = Mock(spec=discord.Message)
+        old_panel_msg.author = self.bot.user
+        old_panel_msg.embeds = [discord.Embed(title="Lobby")]
+        old_panel_msg.components = [
+            discord.ActionRow(
+                {
+                    "type": 1,
+                    "components": [
+                        {"type": 2, "style": 1, "label": "Create", "custom_id": "party:create"}
+                    ],
+                }
+            )
+        ]
+        old_panel_msg.delete = AsyncMock()
+
+        async def _empty():
+            if False:
+                yield None
+
+        async def _pins_with_old():
+            yield old_panel_msg
+
+        old_channel = SimpleNamespace(
+            id=1001, name="skills", pins=Mock(side_effect=_pins_with_old), history=Mock(return_value=_empty())
+        )
+        new_channel = SimpleNamespace(
+            id=1002, name="🧛｜開房間", pins=Mock(side_effect=_empty), history=Mock(return_value=_empty())
+        )
+        guild.text_channels = [old_channel, new_channel]
+
+        # Move party panel from fallback ("skills") to new channel ID "1002"
+        res_move = await self.client.put(
+            "/api/guilds/100/settings", json={"party_panel_channel": "1002"},
+        )
+        self.assertEqual(res_move.status_code, 200)
+        old_panel_msg.delete.assert_awaited_once()
+        party._refresh_panel.assert_awaited_once_with(new_channel)
+        skill._refresh_panel.assert_not_awaited()
+
+        # Changing skill_panel_channel while party_panel_channel is explicitly set only refreshes skill
+        party._refresh_panel.reset_mock()
+        res_skill_id = await self.client.put(
+            "/api/guilds/100/settings", json={"skill_panel_channel": "1001"},
+        )
+        self.assertEqual(res_skill_id.status_code, 200)
+        skill._refresh_panel.assert_awaited_once()
         party._refresh_panel.assert_not_awaited()
 
     async def test_failed_panel_refresh_reports_saved_settings_and_retries(self):

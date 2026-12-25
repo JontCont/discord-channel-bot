@@ -13,6 +13,7 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response, st
 from fastapi.responses import RedirectResponse
 from repository.skill_invite_repository import SkillInviteRepository
 from service.guild_settings_service import GuildSettingsService
+from service.panel_service import find_panel_message, resolve_text_channel
 from service.rss_feed import RssFeedService
 from service.skill_service import SkillService
 from api.routers.rss_feeds import create_rss_feeds_router
@@ -650,6 +651,11 @@ def create_api(
         auth: AuthenticatedSession = Depends(require_session),
     ) -> dict[str, Any]:
         await require_guild(guild_id, auth)
+        previous_settings = await settings_service.get(guild_id)
+        prev_party_target = (
+            getattr(previous_settings, "party_panel_channel", "") or ""
+        ).strip() or previous_settings.skill_panel_channel
+        prev_party_title = getattr(previous_settings, "party_panel_title", None)
         try:
             settings = await settings_service.update(guild_id, changes)
         except (TypeError, ValueError) as exc:
@@ -670,42 +676,78 @@ def create_api(
             key
             for key in GuildSettingsService.PANEL_TEXT_LIMITS
             if key.startswith("party_")
-        } | {"skill_panel_channel"}
+        } | {"party_panel_channel", "party_enabled", "party_notification_channel"}
+        if not (getattr(settings, "party_panel_channel", "") or "").strip():
+            party_panel_keys.add("skill_panel_channel")
         changed_keys = set(changes)
         refresh_skill = bool(changed_keys & skill_panel_keys)
         refresh_party = bool(changed_keys & party_panel_keys)
         if refresh_skill or refresh_party:
             guild = discord_bot.get_guild(guild_id)
-            channel = (
-                discord_api.utils.get(
-                    guild.text_channels, name=settings.skill_panel_channel
-                )
-                if guild is not None
-                else None
-            )
-            if channel is None:
-                logger.warning(
-                    "Settings saved but community panel channel is missing in guild %s",
-                    guild_id,
-                )
-            else:
-                try:
-                    if refresh_skill:
+            try:
+                if refresh_skill:
+                    skill_channel = resolve_text_channel(
+                        guild, settings.skill_panel_channel
+                    )
+                    if skill_channel is None:
+                        logger.warning(
+                            "Settings saved but skill panel channel is missing in guild %s",
+                            guild_id,
+                        )
+                    else:
                         skill_cog = discord_bot.get_cog("skill")
                         if not isinstance(skill_cog, SkillCommands):
                             raise RuntimeError("Skill panel commands are not ready.")
                         await skill_cog._refresh_panel(guild, settings)
-                    if refresh_party:
+                if refresh_party:
+                    next_party_target = (
+                        getattr(settings, "party_panel_channel", "") or ""
+                    ).strip() or settings.skill_panel_channel
+                    prev_party_channel = resolve_text_channel(guild, prev_party_target)
+                    next_party_channel = resolve_text_channel(guild, next_party_target)
+                    if next_party_channel is None:
+                        logger.warning(
+                            "Settings saved but party panel channel is missing in guild %s",
+                            guild_id,
+                        )
+                    else:
+                        same_channel = prev_party_channel is next_party_channel or (
+                            prev_party_channel is not None
+                            and getattr(prev_party_channel, "id", None) is not None
+                            and getattr(prev_party_channel, "id", None)
+                            == getattr(next_party_channel, "id", None)
+                        )
+                        if (
+                            prev_party_channel is not None
+                            and not same_channel
+                            and hasattr(prev_party_channel, "pins")
+                        ):
+                            try:
+                                old_message = await find_panel_message(
+                                    discord_bot,
+                                    prev_party_channel,
+                                    embed_title=prev_party_title,
+                                    previous_titles=("🏠 房間大廳", "🎮 遊戲揪團大廳"),
+                                    component_prefix="party:",
+                                )
+                                if old_message is not None:
+                                    await old_message.delete()
+                            except discord_api.HTTPException:
+                                logger.warning(
+                                    "Failed to delete old party panel in guild %s",
+                                    guild_id,
+                                    exc_info=True,
+                                )
                         party_cog = discord_bot.get_cog("party")
                         if not isinstance(party_cog, PartyCommands):
                             raise RuntimeError("Party panel commands are not ready.")
-                        await party_cog._refresh_panel(channel)
-                except (discord_api.HTTPException, ValueError, RuntimeError) as exc:
-                    logger.exception("Settings saved but panel refresh failed in guild %s", guild_id)
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail=f"Settings were saved, but Discord panels could not be fully updated: {exc}",
-                    ) from None
+                        await party_cog._refresh_panel(next_party_channel)
+            except (discord_api.HTTPException, ValueError, RuntimeError) as exc:
+                logger.exception("Settings saved but panel refresh failed in guild %s", guild_id)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Settings were saved, but Discord panels could not be fully updated: {exc}",
+                ) from None
         return {"settings": settings.to_dict()}
 
     def get_rss_service() -> RssFeedService:

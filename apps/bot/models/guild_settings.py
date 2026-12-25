@@ -35,6 +35,7 @@ class GuildSettings:
     )
 
     party_enabled: bool = True
+    party_panel_channel: str = ""
     party_notification_channel: str = config.PARTY_NOTIFICATION_CHANNEL
     party_panel_title: str = "🏠 房間大廳"
     party_panel_description: str = (

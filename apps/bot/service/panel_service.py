@@ -1,7 +1,41 @@
 import inspect
+from typing import Any
 
 import discord
 from discord.ext import commands
+
+
+def resolve_text_channel(guild: Any, target: str | None) -> discord.TextChannel | None:
+    """Resolve a guild text channel by numeric ID (or <#id> mention) or exact name."""
+    if guild is None or not isinstance(target, str):
+        return None
+    cleaned = target.strip()
+    if not cleaned:
+        return None
+    raw_id = (
+        cleaned[2:-1].strip()
+        if cleaned.startswith("<#") and cleaned.endswith(">")
+        else cleaned
+    )
+    text_channels = getattr(guild, "text_channels", ())
+    try:
+        iter(text_channels)
+    except TypeError:
+        text_channels = ()
+    if raw_id.isdigit():
+        channel_id = int(raw_id)
+        get_channel = getattr(guild, "get_channel", None)
+        if callable(get_channel):
+            found = get_channel(channel_id)
+            if isinstance(found, discord.TextChannel):
+                return found
+        for channel in text_channels:
+            if getattr(channel, "id", None) == channel_id:
+                return channel
+    for channel in text_channels:
+        if getattr(channel, "name", None) == cleaned:
+            return channel
+    return None
 
 
 async def find_panel_message(
