@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate } from '@tanstack/react-router'
 import { Bot, LogOut } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError, getMe } from '../api'
 import { ErrorState, LoadingState } from './States'
@@ -12,6 +12,13 @@ export function AuthenticatedLayout() {
   const navigate = useNavigate()
   const [isSigningOut, setIsSigningOut] = useState(false)
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
+  const isUnauthorized = me.error instanceof ApiError && me.error.status === 401
+
+  useEffect(() => {
+    if (isUnauthorized) {
+      void navigate({ to: '/login', replace: true })
+    }
+  }, [isUnauthorized, navigate])
 
   const signOut = async () => {
     setIsSigningOut(true)
@@ -26,16 +33,17 @@ export function AuthenticatedLayout() {
     }
   }
 
-  if (me.isLoading) return <main className="center-page"><LoadingState label={t('auth.starting')} /></main>
-  if (me.error instanceof ApiError && me.error.status === 401) {
-    void navigate({ to: '/login', replace: true })
+  if (isUnauthorized) {
     return <main className="center-page"><LoadingState label={t('auth.opening')} /></main>
   }
   if (me.isError) {
     return <main className="center-page"><ErrorState message={me.error.message} onRetry={() => void me.refetch()} /></main>
   }
+  if (me.isPending || !me.data) {
+    return <main className="center-page"><LoadingState label={t('auth.starting')} /></main>
+  }
 
-  const user = me.data!
+  const user = me.data
   const displayName = user.global_name ?? user.username
 
   return (

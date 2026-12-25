@@ -6,6 +6,15 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 01
+
+修正 Web 驗證版面在使用者資料尚未就緒時讀取 global_name 造成崩潰的問題
+
+### bug
+
+- 修正 `apps/web/src/ui/AuthenticatedLayout.tsx` 僅檢查 `me.isLoading` 並強制斷言 `me.data!` 的問題，改為以 `me.isPending || !me.data` 防呆，避免在暫停／尚未就緒狀態讀取 `user.global_name` 拋出 TypeError。
+- 將 401 未授權跳轉 `/login` 的 `navigate` 呼叫移入 `useEffect`，避免在 render 期間執行副作用。
+
 ## 2026-12-25 - 00
 
 整合 Web 後台管理的多來源 RSS / Atom 新聞訂閱推播功能至 Bot 與設定控制台
