@@ -395,17 +395,7 @@ class SkillCommands(commands.GroupCog, name="skill"):
 
     @staticmethod
     def _auto_skill_role_color(name: str) -> discord.Colour:
-        palette = [
-            discord.Colour.blue(),
-            discord.Colour.green(),
-            discord.Colour.purple(),
-            discord.Colour.orange(),
-            discord.Colour.teal(),
-            discord.Colour.magenta(),
-            discord.Colour.gold(),
-        ]
-        index = sum(ord(ch) for ch in name.strip().lower()) % len(palette)
-        return palette[index]
+        return SkillService.auto_skill_role_color(name)
 
     async def _skill_autocomplete(
         self, interaction: discord.Interaction, current: str

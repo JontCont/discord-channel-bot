@@ -6,6 +6,19 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 07
+
+修正 Web API 以 `isinstance` 檢查 `discord.py` 動態載入的 Cog 及併發未快取 `/users/@me/guilds` 觸發 429 導致 502 Bad Gateway 的問題
+
+### bug
+
+- 更新 `apps/bot/api/app.py`、`apps/bot/service/skill_service.py` 與 `apps/bot/cogs/slash/skill_commands.py`：將 `SkillService.auto_skill_role_color` 移至服務層，移除 `apps/bot/api/app.py` 頂層對 `cogs.*` 模組的匯入，並將 `create_skill`、`delete_skill`、`update_settings` 與 `get_rss_scheduler` 對 Cog 的 `isinstance(..., SkillCommands / PartyCommands / RssScheduler)` 檢查改為 duck-typing（`callable(getattr(cog, ...))`），避免 `discord.py` `load_extension` 重新載入模組後產生不同類別物件而誤判 Cog 未就緒並回傳 502。
+- 更新 `apps/bot/api/app.py`（`current_guilds`、`require_session`、`logout`）：新增 per-session `asyncio.Lock` 單飛去重與 60 秒 TTL 快取，避免前端同時載入設定頁面（`/api/guilds`、`/settings`、`/channels`、`/skills`、`/rss-feeds`）重複呼叫 Discord `/users/@me/guilds` 觸發 429 限流風暴；當 TTL 過期遇到 429 時若有舊快取則安全降級回傳、無快取且 `Retry-After <= 3.0` 秒時自動重試一次，並於登出或過期時清理快取與鎖。
+
+### test
+
+- 更新 `apps/bot/tests/test_api.py`：新增 `LoadedExtensionApiIntegrationTests` 驗證真實 `bot.load_extension` 後 `PUT /api/guilds/{id}/settings` 與 `POST /api/guilds/{id}/rss-feeds/{id}/trigger` 運作正常，並新增 `test_concurrent_requests_single_flight_and_ttl_cache_with_429_stale_fallback` 驗證 5 路併發單飛去重、TTL 過期 429 降級、登出清快取與 `Retry-After` 重試。
+
 ## 2026-12-25 - 06
 
 修正 Nginx 靜態快取 Bot 上游 IP 導致重啟 Bot 容器後 `/api/` 出現 502 Bad Gateway 的問題
