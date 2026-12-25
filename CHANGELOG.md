@@ -6,6 +6,15 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 08
+
+修補前端與工作區依賴套件安全漏洞，清除全部 41 個 Dependabot 警報
+
+### chore
+
+- 升級根目錄 `package.json` 的 `nx`（`23.1.3` → `24.2.1`），移除舊版傳遞依賴 `axios` 與 `follow-redirects`，並將 `smol-toml`、`brace-expansion`、`semver`、`undici` 更新至修補版本；同時新增 `pnpm.overrides`（`dompurify >=3.5.0`、`minimatch >=11.0.10`）修補剩餘傳遞依賴漏洞。
+- 升級 `apps/web/package.json` 的 `vite`（`^8.2.2` → `^8.4.6`）、`zod`（`^4.5.4` → `^4.6.7`）與 `@tanstack/react-router`（`^1.170.32` → `^1.172.1`），連帶將 `source-map-js` 與 `seroval` 更新至修補版本並重建 `pnpm-lock.yaml`，經 `pnpm audit`、`typecheck` 與 `nx run web:build` 驗證無已知漏洞且建置通過。
+
 ## 2026-12-25 - 07
 
 修正 Web API 以 `isinstance` 檢查 `discord.py` 動態載入的 Cog 及併發未快取 `/users/@me/guilds` 觸發 429 導致 502 Bad Gateway 的問題
