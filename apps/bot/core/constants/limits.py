@@ -57,5 +57,6 @@ BOOLEAN_FIELDS: Final[frozenset[str]] = frozenset(
         "skills_enabled",
         "party_enabled",
         "leveling_enabled",
+        "rss_feeds_enabled",
     }
 )

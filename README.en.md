@@ -2,7 +2,7 @@
 
 [繁體中文](README.md) · **English**
 
-A feature-rich Discord bot built with [discord.py](https://github.com/Rapptz/discord.py) and a modular Cogs architecture. It provides auto voice channels, private rooms, the "Skill" role system, an activity/leveling system, and more to make server management easier.
+A feature-rich Discord bot built with [discord.py](https://github.com/Rapptz/discord.py) and a modular Cogs architecture. It provides auto voice channels, private rooms, the "Skill" role system, an activity/leveling system, web-managed RSS / Atom feed subscriptions, and more to make server management easier.
 
 > **Python 3.10+** · **discord.py ≥ 2.7.1** · **React/Vite settings dashboard** · **Nx + pnpm** · **Docker ready**
 
@@ -75,6 +75,15 @@ Earn XP from chatting, voice presence and daily check-ins, level up automaticall
 - **10 milestone titles** — from 🌱 LV1 Newcomer to 🏆 LV50 Bath God
 - **Level-up announcements** — posted automatically in the `#等級公告` channel
 - **Rank card & leaderboard** — `/rank` for your level, `/leaderboard` for the TOP 10
+
+### 📰 RSS / Atom feed subscriptions (Web Dashboard)
+
+Manage per-guild RSS 2.0 and Atom feed rules directly from the React web dashboard without hardcoded URLs or slash commands:
+
+- **Multi-rule CRUD & switches** — create, edit, delete, and toggle multiple feed rules per guild, alongside a module-level `rss_feeds_enabled` switch.
+- **Flexible schedules** — supports both daily fixed-time (`HH:MM`, Asia/Taipei) and interval (`15–1440` minutes) schedules via a 1-minute background scheduler with per-rule deduplication.
+- **Custom Embed styling** — configure target text channel, max items per post (`1–10`), custom Embed title (falls back to rule name), and `#RRGGBB` Embed color, with automatic HTML stripping and thumbnail extraction.
+- **Preview & manual trigger** — test feed fetching without posting to Discord, or manually trigger immediate posting with an optional `force` bypass.
 
 ---
 

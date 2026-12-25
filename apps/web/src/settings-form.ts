@@ -78,6 +78,7 @@ export const createSettingsFormSchema = (t: TFunction) => {
     xp_daily_base: z.coerce.number().int().min(0),
     levelup_channel: requiredText,
     level_roles: z.string(),
+    rss_feeds_enabled: z.boolean(),
   })
   .superRefine((values, context) => {
     const partyLength = [
