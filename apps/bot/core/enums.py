@@ -8,12 +8,13 @@ from enum import StrEnum
 
 
 class FeatureModule(StrEnum):
-    """5 大功能模組識別代碼。"""
+    """功能模組識別代碼。"""
     AUTO_VOICE = "auto_voice"
     PRIVATE_ROOMS = "private_rooms"
     SKILLS = "skills"
     PARTY = "party"
     LEVELING = "leveling"
+    RSS_FEEDS = "rss_feeds"
 
 
 class VoiceRoomType(StrEnum):

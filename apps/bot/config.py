@@ -131,11 +131,6 @@ PARTY_NOTIFICATION_CHANNEL = _get_localized_env(
     "PARTY_NOTIFICATION_CHANNEL", BOT_LANGUAGE, "📣｜揪團通知", "party-notifications"
 )
 
-# iThome news settings
-ITHOME_NEWS_CHANNEL_ID = os.getenv("ITHOME_NEWS_CHANNEL_ID", "")
-ITHOME_NEWS_HOUR = int(os.getenv("ITHOME_NEWS_HOUR", "8"))
-ITHOME_NEWS_DB_PATH = os.getenv("ITHOME_NEWS_DB_PATH", "data/news.db")
-
 # Leveling settings
 LEVELING_DB_PATH = os.getenv("LEVELING_DB_PATH", "data/leveling.db")
 XP_PER_MESSAGE_MIN = int(os.getenv("XP_PER_MESSAGE_MIN", "15"))

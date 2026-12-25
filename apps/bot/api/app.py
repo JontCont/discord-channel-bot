@@ -13,7 +13,10 @@ from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response, st
 from fastapi.responses import RedirectResponse
 from repository.skill_invite_repository import SkillInviteRepository
 from service.guild_settings_service import GuildSettingsService
+from service.rss_feed import RssFeedService
 from service.skill_service import SkillService
+from api.routers.rss_feeds import create_rss_feeds_router
+from cogs.rss_scheduler import RssScheduler
 from cogs.slash.party import PartyCommands
 from cogs.slash.skill_commands import SkillCommands
 
@@ -231,6 +234,7 @@ def create_api(
     http_client: httpx.AsyncClient | None = None,
     session_store: SessionStore | None = None,
     state_store: StateStore | None = None,
+    rss_feed_service: RssFeedService | None = None,
 ) -> FastAPI:
     api_config = config or ApiConfig.from_env()
     sessions = session_store or InMemorySessionStore()
@@ -675,6 +679,33 @@ def create_api(
                         detail=f"Settings were saved, but Discord panels could not be fully updated: {exc}",
                     ) from None
         return {"settings": settings.to_dict()}
+
+    def get_rss_service() -> RssFeedService:
+        if rss_feed_service is not None:
+            return rss_feed_service
+        container = getattr(discord_bot, "container", None)
+        service = getattr(container, "rss_feed_service", None)
+        if isinstance(service, RssFeedService):
+            return service
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="RSS feed service is not initialized",
+        )
+
+    def get_rss_scheduler() -> RssScheduler:
+        cog = discord_bot.get_cog("rss_scheduler")
+        if isinstance(cog, RssScheduler):
+            return cog
+        return RssScheduler(discord_bot, rss_feed_service=get_rss_service())
+
+    app.include_router(
+        create_rss_feeds_router(
+            require_session=require_session,
+            require_guild=require_guild,
+            get_rss_service=get_rss_service,
+            get_rss_scheduler=get_rss_scheduler,
+        )
+    )
 
     return app
 

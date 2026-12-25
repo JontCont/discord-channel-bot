@@ -69,6 +69,8 @@ class GuildSettings:
     levelup_channel: str = config.LEVELUP_CHANNEL
     level_roles: tuple[tuple[int, str, int], ...] = tuple(config.LEVEL_ROLES)
 
+    rss_feeds_enabled: bool = True
+
     def to_dict(self) -> dict[str, Any]:
         """序列化為可直接 JSON 輸出的原生字典。"""
         data = asdict(self)
