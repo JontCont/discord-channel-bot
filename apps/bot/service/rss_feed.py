@@ -9,6 +9,7 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone, tzinfo
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Any, Mapping
 from urllib.parse import urlparse
@@ -33,6 +34,7 @@ _IMG_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc=["']([^"']+)["']""", re.IGNORECAS
 _IMAGE_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif)(?:[?#].*)?$", re.IGNORECASE)
 _BLOCK_END_TAGS = frozenset({"p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "tr"})
 _SKIP_TEXT_TAGS = frozenset({"script", "style"})
+SUMMARY_MAX_LENGTH = 150
 
 
 def get_taipei_tz() -> tzinfo:
@@ -95,6 +97,36 @@ def clean_html(raw: str) -> str:
     stripper.feed(raw)
     stripper.close()
     return stripper.get_text()
+
+
+def truncate_summary(text: str, max_length: int = SUMMARY_MAX_LENGTH) -> str:
+    """Collapse whitespace/newlines to spaces and truncate with ellipsis."""
+    normalized = re.sub(r"\s+", " ", text or "").strip()
+    if len(normalized) <= max_length:
+        return normalized
+    return normalized[:max_length].rstrip() + "..."
+
+
+def format_published_date(raw: str) -> str:
+    """Parse RFC 2822 or ISO 8601 date strings and format as YYYY/MM/DD HH:MM (Taipei)."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+
+    dt: datetime | None = None
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError):
+            dt = None
+
+    if dt is None:
+        return text
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(TAIPEI_TZ).strftime("%Y/%m/%d %H:%M")
 
 
 def _local_name(tag: str) -> str:
@@ -180,8 +212,8 @@ def _parse_rss2(root: ET.Element) -> list[RssFeedItem]:
 
         raw_description = _child_text(node, "description")
         raw_encoded = _child_text(node, f"{{{CONTENT_NS}}}encoded")
-        summary = clean_html(raw_description or raw_encoded)
-        published = _child_text(node, "pubDate", f"{{{DC_NS}}}date")
+        summary = truncate_summary(clean_html(raw_description or raw_encoded))
+        published = format_published_date(_child_text(node, "pubDate", f"{{{DC_NS}}}date"))
         image_url = _extract_image_url(node, raw_description, raw_encoded)
 
         items.append(
@@ -234,8 +266,8 @@ def _parse_atom(root: ET.Element) -> list[RssFeedItem]:
 
         raw_summary = _child_text(entry, summary_tag)
         raw_content = _child_text(entry, content_tag)
-        summary = clean_html(raw_summary or raw_content)
-        published = _child_text(entry, published_tag, updated_tag)
+        summary = truncate_summary(clean_html(raw_summary or raw_content))
+        published = format_published_date(_child_text(entry, published_tag, updated_tag))
         image_url = _extract_image_url(entry, raw_summary, raw_content)
 
         items.append(

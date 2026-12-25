@@ -6,17 +6,20 @@ from zoneinfo import ZoneInfoNotFoundError
 
 import discord
 
-from cogs.rss_scheduler import RssScheduler, build_embeds
+from cogs.rss_scheduler import MAX_TOTAL_EMBED_CHARS, RssScheduler, _embed_char_count, build_embeds
 from models.rss_feed import RssFeedItem, RssFeedRule
 from repository.rss_feed_db import RssFeedDB
 from service.rss_feed import (
+    SUMMARY_MAX_LENGTH,
     TAIPEI_TZ,
     RssFeedService,
     clean_html,
     filter_new,
+    format_published_date,
     get_taipei_tz,
     is_rule_due,
     parse_feed,
+    truncate_summary,
 )
 
 HAS_API_DEPENDENCIES = all(
@@ -97,9 +100,11 @@ class FeedParsingTests(unittest.TestCase):
 
         self.assertEqual(items[0].title, "First & Top Story")
         self.assertEqual(items[0].link, "https://example.com/news/1")
-        self.assertEqual(items[0].summary, "Hello world!\nSecond line & more.")
+        self.assertEqual(items[0].summary, "Hello world! Second line & more.")
+        self.assertEqual(items[0].published, "2026/12/25 08:00")
         self.assertEqual(items[0].image_url, "https://cdn.example.com/img1.png")
 
+        self.assertEqual(items[1].published, "2026/12/25 07:00")
         self.assertEqual(items[1].image_url, "https://cdn.example.com/cover.jpg")
         self.assertEqual(items[2].link, "https://example.com/news/3")
         self.assertEqual(items[2].summary, "Encoded body")
@@ -112,12 +117,43 @@ class FeedParsingTests(unittest.TestCase):
         self.assertEqual(items[0].title, "v2.0.0 Released")
         self.assertEqual(items[0].link, "https://example.com/releases/2")
         self.assertEqual(items[0].summary, "Major improvements.")
-        self.assertEqual(items[0].published, "2026-12-25T09:00:00+08:00")
+        self.assertEqual(items[0].published, "2026/12/25 09:00")
         self.assertEqual(items[0].image_url, "https://cdn.example.com/release.png")
 
         self.assertEqual(items[1].link, "https://example.com/releases/1")
         self.assertEqual(items[1].summary, "Fallback content")
+        self.assertEqual(items[1].published, "2026/12/24 20:00")
         self.assertEqual(items[1].image_url, "https://cdn.example.com/v19.jpg")
+
+    def test_truncate_summary_normalizes_whitespace_and_truncates_with_ellipsis(self):
+        self.assertEqual(truncate_summary("Line 1\n\n  Line   2\tLine 3"), "Line 1 Line 2 Line 3")
+        exact = "a" * SUMMARY_MAX_LENGTH
+        self.assertEqual(truncate_summary(exact), exact)
+
+        raw_with_space = ("word " * 30) + "extra words"
+        truncated = truncate_summary(raw_with_space)
+        self.assertTrue(truncated.endswith("..."))
+        self.assertFalse(truncated[:-3].endswith(" "))
+        self.assertLessEqual(len(truncated), SUMMARY_MAX_LENGTH + 3)
+
+    def test_format_published_date_converts_rfc2822_iso_and_naive_to_taipei(self):
+        self.assertEqual(
+            format_published_date("Fri, 25 Dec 2026 00:00:00 +0000"),
+            "2026/12/25 08:00",
+        )
+        self.assertEqual(
+            format_published_date("2026-12-25T00:00:00Z"),
+            "2026/12/25 08:00",
+        )
+        self.assertEqual(
+            format_published_date("2026-12-25T00:00:00"),
+            "2026/12/25 08:00",
+        )
+        self.assertEqual(
+            format_published_date("  not-a-date  "),
+            "not-a-date",
+        )
+        self.assertEqual(format_published_date("   "), "")
 
     def test_filter_new_deduplicates_posted_and_batch(self):
         items = [
@@ -260,10 +296,60 @@ class RssFeedRepositoryAndServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         items = parse_feed(RSS2_FIXTURE)
         embeds = build_embeds(rule, items)
-        self.assertEqual(len(embeds), 2)
+        self.assertEqual(len(embeds), 3)
+
+        self.assertEqual(embeds[0].title, "First & Top Story")
+        self.assertEqual(embeds[0].url, "https://example.com/news/1")
+        self.assertEqual(embeds[0].description, "Hello world! Second line & more.")
         self.assertEqual(embeds[0].author.name, "Daily Digest")
         self.assertEqual(embeds[0].color.value, 0x10B981)
         self.assertEqual(embeds[0].thumbnail.url, "https://cdn.example.com/img1.png")
+        self.assertEqual(embeds[0].footer.text, "Daily Digest • 2026/12/25 08:00")
+
+        self.assertIsNone(embeds[1].author.name)
+        self.assertEqual(embeds[1].thumbnail.url, "https://cdn.example.com/cover.jpg")
+        self.assertEqual(embeds[1].footer.text, "Daily Digest • 2026/12/25 07:00")
+
+        self.assertIsNone(embeds[2].author.name)
+        self.assertEqual(embeds[2].thumbnail.url, "https://cdn.example.com/thumb.webp")
+        self.assertEqual(embeds[2].footer.text, "Daily Digest")
+
+        many_items = [
+            RssFeedItem(
+                title=f"Story {idx}",
+                link=f"https://example.com/story/{idx}",
+                summary="Summary " * 30,
+                published="2026/12/25 08:00",
+            )
+            for idx in range(12)
+        ]
+        capped_embeds = build_embeds(rule, many_items)
+        self.assertEqual(len(capped_embeds), 10)
+        self.assertTrue(all(embed.description.endswith("...") for embed in capped_embeds))
+
+        heavy_rule = RssFeedRule(
+            id=2,
+            guild_id=100,
+            name="A" * 80,
+            feed_url="https://example.com/rss",
+            channel_id="555",
+            embed_title="H" * 256,
+        )
+        heavy_items = [
+            RssFeedItem(
+                title=f"{idx}-" + ("T" * 250),
+                link=f"https://example.com/heavy/{idx}",
+                summary="S" * 200,
+                published="P" * 400,
+            )
+            for idx in range(10)
+        ]
+        budgeted_embeds = build_embeds(heavy_rule, heavy_items)
+        self.assertLess(len(budgeted_embeds), 10)
+        self.assertLessEqual(
+            sum(_embed_char_count(embed) for embed in budgeted_embeds),
+            MAX_TOTAL_EMBED_CHARS,
+        )
 
         fake_channel = Mock(spec=discord.TextChannel)
         fake_channel.send = AsyncMock()

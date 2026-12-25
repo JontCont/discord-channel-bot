@@ -11,58 +11,63 @@ import discord
 from discord.ext import commands, tasks
 
 from models.rss_feed import RssFeedItem, RssFeedRule
-from service.rss_feed import TAIPEI_TZ, RssFeedService, filter_new, is_rule_due
+from service.rss_feed import TAIPEI_TZ, RssFeedService, filter_new, is_rule_due, truncate_summary
 
 logger = logging.getLogger("bot.rss_scheduler")
 
+MAX_EMBEDS_PER_MESSAGE = 10
+MAX_TOTAL_EMBED_CHARS = 6000
 
-def _build_more_description(items: list[RssFeedItem], limit: int = 4096) -> str:
-    """Join markdown article links without slicing mid-link."""
-    lines: list[str] = []
-    total = 0
-    for item in items:
-        line = f"• [{item.title}]({item.link})"
-        added = len(line) + (1 if lines else 0)
-        if total + added > limit:
-            break
-        lines.append(line)
-        total += added
-    return "\n".join(lines)
+
+def _parse_embed_color(raw: str) -> int:
+    try:
+        return int((raw or "").lstrip("#"), 16)
+    except ValueError:
+        return 0x5865F2
+
+
+def _embed_char_count(embed: discord.Embed) -> int:
+    total = len(embed.title or "") + len(embed.description or "")
+    if embed.author and embed.author.name:
+        total += len(embed.author.name)
+    if embed.footer and embed.footer.text:
+        total += len(embed.footer.text)
+    for field in embed.fields:
+        total += len(field.name or "") + len(field.value or "")
+    return total
 
 
 def build_embeds(rule: RssFeedRule, items: list[RssFeedItem]) -> list[discord.Embed]:
-    """Build Discord Embeds for a list of parsed RSS/Atom items."""
-    color_val = int(rule.embed_color.lstrip("#"), 16)
+    """Build up to 10 compact Discord Embeds (one per item) within Discord's 6000-char budget."""
+    if not items:
+        return []
+
+    color_val = _parse_embed_color(rule.embed_color)
     header = (rule.embed_title.strip() or rule.name)[:256]
-    headline = items[0]
+    embeds: list[discord.Embed] = []
+    total_chars = 0
 
-    headline_embed = discord.Embed(
-        title=headline.title[:256],
-        description=headline.summary[:4096],
-        color=color_val,
-        url=headline.link,
-    )
-    headline_embed.set_author(name=header)
-    if headline.image_url:
-        headline_embed.set_thumbnail(url=headline.image_url)
+    for i, item in enumerate(items[:MAX_EMBEDS_PER_MESSAGE]):
+        embed = discord.Embed(
+            title=item.title[:256],
+            description=truncate_summary(item.summary),
+            color=color_val,
+            url=item.link,
+        )
+        if i == 0:
+            embed.set_author(name=header)
+        if item.image_url:
+            embed.set_thumbnail(url=item.image_url)
 
-    footer_parts = [rule.name]
-    if headline.published:
-        footer_parts.append(headline.published)
-    headline_embed.set_footer(text=" • ".join(footer_parts)[:2048])
+        footer_text = f"{header} • {item.published}" if item.published else header
+        embed.set_footer(text=footer_text[:2048])
 
-    embeds = [headline_embed]
-    rest = items[1:]
-    if rest:
-        description = _build_more_description(rest)
-        if description:
-            list_embed = discord.Embed(
-                title=f"{header} — 更多資訊"[:256],
-                description=description,
-                color=color_val,
-            )
-            list_embed.set_footer(text=rule.name[:2048])
-            embeds.append(list_embed)
+        embed_chars = _embed_char_count(embed)
+        if total_chars + embed_chars > MAX_TOTAL_EMBED_CHARS:
+            break
+        embeds.append(embed)
+        total_chars += embed_chars
+
     return embeds
 
 

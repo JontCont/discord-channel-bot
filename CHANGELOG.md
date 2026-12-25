@@ -6,6 +6,19 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 03
+
+改進 RSS / Atom 推播為每篇文章一張精簡卡片式 Embed，並統一摘要截斷與台北時間格式
+
+### feature
+
+- 更新 `apps/bot/cogs/rss_scheduler.py` 的 `build_embeds`，改為每篇文章建立 1 張精簡 Discord Embed（上限 10 張並控管 6000 字元總量），僅於第一張設定 `author` 群組標頭，各張保留文章縮圖與 `header • published` 頁尾。
+- 更新 `apps/bot/service/rss_feed.py` 新增 `truncate_summary`（空白與換行正規化並截斷至 150 字元加 `...`）與 `format_published_date`（將 RFC 2822 / ISO 8601 時間統一轉為台北時區 `YYYY/MM/DD HH:MM`），讓 Discord 推播與 Web 預覽呈現一致。
+
+### test
+
+- 更新 `apps/bot/tests/test_rss_feed.py`，補齊摘要空白正規化與 150 字元截斷、RFC 2822 / ISO 8601 / naive 時間轉台北時區，以及單篇卡片式 Embed、10 篇上限與 6000 字元總量保護測試。
+
 ## 2026-12-25 - 02
 
 修正 ServiceContainer 初始化與關閉時呼叫不存在的 SkillInviteRepository.init/close 方法導致 Bot 啟動崩潰的問題
