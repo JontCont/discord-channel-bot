@@ -59,6 +59,10 @@ class GuildSettingsService:
             names = ", ".join(sorted(str(key) for key in unknown))
             raise ValueError(f"unknown setting keys: {names}")
 
+        if "party_panel_channel" in normalized and isinstance(
+            normalized["party_panel_channel"], str
+        ):
+            normalized["party_panel_channel"] = normalized["party_panel_channel"].strip()
         if "skill_panel_direct_join_skills" in normalized:
             normalized["skill_panel_direct_join_skills"] = cls._validate_names(
                 "skill_panel_direct_join_skills",
@@ -122,11 +126,15 @@ class GuildSettingsService:
 
     @classmethod
     def _validate_required_strings(cls, settings: GuildSettings) -> None:
-        """校驗必填非空字串欄位。"""
+        """校驗必填非空字串欄位與選填頻道字串型態。"""
         for name in cls._REQUIRED_NAMES:
             value = getattr(settings, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
+        if not isinstance(settings.party_panel_channel, str):
+            raise ValueError("party_panel_channel must be a string")
+        if len(settings.party_panel_channel) > 100:
+            raise ValueError("party_panel_channel must not exceed 100 characters")
 
     @staticmethod
     def _validate_triggers(settings: GuildSettings) -> None:

@@ -6,6 +6,21 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 05
+
+新增獨立的「開房間入口頻道」Web 下拉設定、湯技面板頻道下拉選單與移除 `/party` 斜線指令（統一由 UI 按鈕操作）
+
+### feature
+
+- 擴充 `GuildSettings`（`apps/bot/models/guild_settings.py`、`apps/bot/service/guild_settings_service.py`）：新增選填欄位 `party_panel_channel`（預設空字串沿用 `skill_panel_channel`），並於 `apps/bot/service/panel_service.py` 新增 `resolve_text_channel` 支援以頻道 ID 或頻道名稱解析文字頻道。
+- 更新 `apps/bot/cogs/slash/party.py`：移除 `/party setup`、`/party create` 與 `/party list` 斜線指令（改為一般 `commands.Cog`），統一透過持久化的「🏠 房間大廳」按鈕與表單操作；支援 `party_panel_channel`（含未分組頻道直接發送／更新面板）。
+- 更新 `apps/bot/cogs/slash/skill_commands.py`、`apps/bot/cogs/slash/help.py` 與 `apps/bot/api/app.py`：支援以頻道 ID／名稱解析 `skill_panel_channel` 與 `party_panel_channel`，並在透過 Web 修改 `party_panel_channel` 時自動刪除舊頻道的「🏠 房間大廳」面板再於新頻道刷新。
+- 更新 Web 管理控制台（`apps/web/src/api.ts`、`apps/web/src/settings-form.ts`、`apps/web/src/mock-api.ts`、`apps/web/src/ui/SettingsPage.tsx`、`apps/web/src/ui/HomePage.tsx`、`apps/web/src/i18n.ts`）：新增「開房間入口頻道」下拉選單、將湯技面板頻道改為頻道下拉選單，並移除過時的 `/party` 指令說明。
+
+### test
+
+- 新增與更新 `apps/bot/tests/test_guild_settings.py`、`apps/bot/tests/test_party.py`、`apps/bot/tests/test_api.py` 與 `apps/bot/tests/test_skill_panel_refresh.py`，驗證 `party_panel_channel` / `skill_panel_channel` 以 ID 與名稱解析、fallback 行為、切換頻道時自動刪除舊面板、以及 `PartyCommands` 不再註冊斜線指令。
+
 ## 2026-12-25 - 04
 
 新增「🎯 選擇你的湯技」面板自動防抖刷新機制，涵蓋 Discord 分類／身分組／面板刪除事件、`/skill setup` 與設定 API 解耦觸發

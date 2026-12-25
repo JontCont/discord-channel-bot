@@ -57,6 +57,7 @@ export const createSettingsFormSchema = (t: TFunction) => {
     skill_panel_channel: requiredText,
     skill_panel_direct_join_skills: z.string(),
     party_enabled: z.boolean(),
+    party_panel_channel: z.string().trim().max(100, t('settings.validation.maxLength', { max: 100 })),
     party_notification_channel: requiredText,
     party_panel_title: panelText(256),
     party_panel_description: panelText(4096),

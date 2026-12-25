@@ -92,6 +92,7 @@ export const settingsSchema = z
     skill_panel_channel: z.string(),
     skill_panel_direct_join_skills: z.array(z.string()),
     party_enabled: z.boolean().default(true),
+    party_panel_channel: z.string().default(''),
     party_notification_channel: z.string().default('📣｜揪團通知'),
     party_panel_title: z.string(),
     party_panel_description: z.string(),

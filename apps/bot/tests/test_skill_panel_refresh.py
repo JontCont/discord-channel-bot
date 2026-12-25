@@ -46,7 +46,9 @@ class SkillPanelAutoRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.guild = Mock(spec=discord.Guild)
         self.guild.id = 100
         self.panel_channel = _make_channel_mock(500, "🎯｜社群入口")
+        self.panel_channel.guild = self.guild
         self.skill_category = _make_channel_mock(600, "湯技：遊戲術 🎮", is_category=True)
+        self.skill_category.guild = self.guild
         self.guild.text_channels = [self.panel_channel]
         self.guild.categories = [self.skill_category]
         self.guild.roles = [_make_role_mock("湯技：遊戲術")]
@@ -244,6 +246,33 @@ class SkillPanelAutoRefreshTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.skill_setup.callback(self.cog, interaction)
 
         self.cog._refresh_panel.assert_awaited_once_with(self.guild, self.settings)
+
+    async def test_skill_panel_channel_resolves_by_numeric_id(self):
+        self.settings = GuildSettings(
+            skills_enabled=True,
+            skill_prefix="湯技：",
+            skill_panel_channel="500",
+            skill_panel_direct_join_skills=("遊戲術",),
+        )
+        posted_message = Mock(spec=discord.Message)
+        posted_message.id = 888
+
+        with patch(
+            "cogs.slash.skill_commands.upsert_panel",
+            new_callable=AsyncMock,
+            return_value=posted_message,
+        ) as upsert_mock:
+            await self.cog._refresh_panel(self.guild, self.settings)
+
+        upsert_mock.assert_awaited_once()
+        self.assertEqual(upsert_mock.call_args.args[1], self.panel_channel)
+        self.assertTrue(self.cog._is_relevant_channel_name(self.panel_channel, self.settings))
+
+        self.cog._schedule_panel_refresh = Mock()
+        await self.cog.on_raw_message_delete(
+            SimpleNamespace(guild_id=100, channel_id=500, message_id=888)
+        )
+        self.cog._schedule_panel_refresh.assert_called_once_with(self.guild)
 
 
 if __name__ == "__main__":

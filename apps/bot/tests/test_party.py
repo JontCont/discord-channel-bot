@@ -484,6 +484,55 @@ class CommunityRoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ready)
         self.general.create_text_channel.assert_not_awaited()
 
+    async def test_party_commands_registers_no_slash_commands_and_allows_uncategorized_channel(self):
+        cog = PartyCommands(self.bot)
+        self.assertEqual(cog.get_app_commands(), [])
+
+        uncategorized = Mock(spec=discord.TextChannel)
+        uncategorized.id = 888
+        uncategorized.name = "🧛｜開房間"
+        uncategorized.category = None
+        uncategorized.guild = self.guild
+        self.guild.text_channels = [uncategorized, self.notification]
+        self.settings.party_panel_channel = "888"
+
+        with (
+            patch("cogs.slash.party.upsert_panel", new_callable=AsyncMock) as upsert,
+            self.assertLogs("cogs.slash.party", level="WARNING"),
+        ):
+            ready = await cog._refresh_panel(uncategorized)
+
+        upsert.assert_awaited_once()
+        self.assertTrue(ready)
+
+    async def test_on_ready_resolves_party_panel_channel_by_id_name_and_fallback(self):
+        cog = PartyCommands(self.bot)
+        cog._refresh_panel = AsyncMock()
+        self.bot.guilds = [self.guild]
+
+        room_channel = Mock(spec=discord.TextChannel)
+        room_channel.id = 901
+        room_channel.name = "🧛｜開房間"
+        self.entry.id = 900
+        self.guild.text_channels = [self.entry, room_channel]
+
+        # 1. Fallback to skill_panel_channel when party_panel_channel is blank
+        self.settings.party_panel_channel = ""
+        await cog.on_ready()
+        cog._refresh_panel.assert_awaited_with(self.entry)
+
+        # 2. Resolve party_panel_channel by name
+        cog._refresh_panel.reset_mock()
+        self.settings.party_panel_channel = "🧛｜開房間"
+        await cog.on_ready()
+        cog._refresh_panel.assert_awaited_with(room_channel)
+
+        # 3. Resolve party_panel_channel by numeric ID
+        cog._refresh_panel.reset_mock()
+        self.settings.party_panel_channel = "901"
+        await cog.on_ready()
+        cog._refresh_panel.assert_awaited_with(room_channel)
+
 
 class SharedPanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_title_changes_reuse_the_same_panel_by_component_identity(self):

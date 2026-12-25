@@ -152,6 +152,8 @@ class GuildSettingsServiceTests(unittest.IsolatedAsyncioTestCase):
             "unordered roles": {
                 "level_roles": [[2, "Regular", 1], [1, "Member", 0]]
             },
+            "non-string party_panel_channel": {"party_panel_channel": 123},
+            "overlong party_panel_channel": {"party_panel_channel": "x" * 101},
         }
 
         for label, changes in invalid_changes.items():
@@ -159,6 +161,16 @@ class GuildSettingsServiceTests(unittest.IsolatedAsyncioTestCase):
                 await self.service.update(30, changes)
 
         self.assertEqual(await self.db.get_all(30), {})
+
+    async def test_party_panel_channel_defaults_empty_and_persists_stripped(self):
+        default_settings = await self.service.get(60)
+        self.assertEqual(default_settings.party_panel_channel, "")
+
+        updated = await self.service.update(60, {"party_panel_channel": " 400000000000000003 "})
+        self.assertEqual(updated.party_panel_channel, "400000000000000003")
+
+        cleared = await self.service.update(60, {"party_panel_channel": "   "})
+        self.assertEqual(cleared.party_panel_channel, "")
 
 
 if __name__ == "__main__":

@@ -4,12 +4,11 @@ import time
 from typing import Any
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 import config
 from models.guild_settings import GuildSettings
-from service.panel_service import upsert_panel
+from service.panel_service import resolve_text_channel, upsert_panel
 from service.skill_service import SkillService
 
 
@@ -110,12 +109,18 @@ async def _notification_channel(
         return discord.utils.get(guild.text_channels, id=channel_id)
 
     channel_name = target or config.PARTY_NOTIFICATION_CHANNEL
-    entry = discord.utils.get(guild.text_channels, name=settings.skill_panel_channel)
-    if entry is None or entry.category is None:
-        return None
-    return discord.utils.get(
-        entry.category.text_channels, name=channel_name
+    entry_target = (
+        getattr(settings, "party_panel_channel", "").strip()
+        or settings.skill_panel_channel
     )
+    entry = resolve_text_channel(guild, entry_target) or resolve_text_channel(
+        guild, settings.skill_panel_channel
+    )
+    if entry is not None and entry.category is not None:
+        return discord.utils.get(
+            entry.category.text_channels, name=channel_name
+        )
+    return resolve_text_channel(guild, channel_name)
 
 
 def _party_title(party: dict[str, Any], fallback: str) -> str:
@@ -214,7 +219,7 @@ async def _announce_party(
         return "ℹ️ 未選擇通知身分，不發送揪團通知。"
     destination = await _notification_channel(bot, guild)
     if destination is None:
-        return "⚠️ 找不到揪團通知頻道，未發送通知；請管理員執行 /party setup。"
+        return "⚠️ 找不到揪團通知頻道，未發送通知；請管理員於 Web 後台設定通知頻道。"
     if guild.me is None:
         logger.error("Bot member is unavailable in guild %s", guild.id)
         return "⚠️ 無法確認 Bot 的頻道權限，未發送通知。"
@@ -683,7 +688,7 @@ class PartyPanelView(discord.ui.View):
         await _report_party_error(interaction, error)
 
 
-class PartyCommands(commands.GroupCog, name="party"):
+class PartyCommands(commands.Cog, name="party"):
     """遊戲揪團大廳、動態語音房與加入流程。"""
 
     def __init__(self, bot: commands.Bot):
@@ -695,9 +700,11 @@ class PartyCommands(commands.GroupCog, name="party"):
         self.bot.add_view(PartyPanelView(self.bot))
         for guild in self.bot.guilds:
             settings = await self.bot.guild_settings_service.get(guild.id)
-            channel = discord.utils.get(
-                guild.text_channels, name=settings.skill_panel_channel
+            target = (
+                getattr(settings, "party_panel_channel", "").strip()
+                or settings.skill_panel_channel
             )
+            channel = resolve_text_channel(guild, target)
             if channel is not None:
                 try:
                     await self._refresh_panel(channel)
@@ -723,14 +730,14 @@ class PartyCommands(commands.GroupCog, name="party"):
         )
 
     async def _refresh_panel(self, channel: discord.TextChannel) -> bool:
-        if channel.category is None:
-            raise ValueError("Community entry must be inside a category")
         settings = await self.bot.guild_settings_service.get(channel.guild.id)
-        entry = discord.utils.get(
-            channel.guild.text_channels, name=settings.skill_panel_channel
+        entry_target = (
+            getattr(settings, "party_panel_channel", "").strip()
+            or settings.skill_panel_channel
         )
+        entry = resolve_text_channel(channel.guild, entry_target)
+        notification = await _notification_channel(self.bot, channel.guild)
         if entry is not None and entry.category is not None:
-            notification = await _notification_channel(self.bot, channel.guild)
             configured_target = getattr(
                 settings, "party_notification_channel", config.PARTY_NOTIFICATION_CHANNEL
             ).strip()
@@ -745,10 +752,11 @@ class PartyCommands(commands.GroupCog, name="party"):
                     topic="新建房間的自動通知；只會標記房主已加入的湯技。",
                     reason="Community room notifications setup",
                 )
+                notification = await _notification_channel(self.bot, channel.guild)
         else:
             logger.warning(
                 "Community entry %s is missing or has no category in guild %s",
-                settings.skill_panel_channel,
+                entry_target,
                 channel.guild.id,
             )
         embed = discord.Embed(
@@ -771,46 +779,7 @@ class PartyCommands(commands.GroupCog, name="party"):
             previous_titles=("🎮 遊戲揪團大廳",),
             component_prefix="party:",
         )
-        return entry is not None and entry.category is not None
-
-    @app_commands.command(name="setup", description="建立或更新置頂開房面板與通知頻道")
-    @app_commands.checks.has_permissions(manage_channels=True)
-    async def setup_panel(self, interaction: discord.Interaction):
-        if not isinstance(interaction.channel, discord.TextChannel):
-            await interaction.response.send_message(
-                "❌ 請在分類內的文字頻道使用此指令。", ephemeral=True
-            )
-            return
-        if not await _require_party_access(interaction):
-            return
-        await interaction.response.defer(ephemeral=True)
-        notifications_ready = await self._refresh_panel(interaction.channel)
-        message = (
-            "✅ 開房面板與通知頻道已準備好。"
-            if notifications_ready
-            else "⚠️ 開房面板已更新，但找不到分類內的社群入口，無法建立通知頻道。請檢查後台面板頻道設定。"
-        )
-        await interaction.followup.send(message, ephemeral=True)
-
-    @app_commands.command(name="create", description="選擇分類並建立公開語音房")
-    async def create_party(self, interaction: discord.Interaction):
-        await _open_party_modal(self.bot, interaction)
-
-    @app_commands.command(name="list", description="查看目前進行中的遊戲揪團")
-    async def list_parties(self, interaction: discord.Interaction):
-        await _send_party_list(self.bot, interaction)
-
-    @setup_panel.error
-    @create_party.error
-    async def setup_error(
-        self, interaction: discord.Interaction, error: app_commands.AppCommandError
-    ):
-        if isinstance(error, app_commands.MissingPermissions):
-            await interaction.response.send_message(
-                "🚫 你需要管理頻道權限才能建立揪團面板。", ephemeral=True
-            )
-            return
-        await _report_party_error(interaction, error)
+        return (entry is not None and entry.category is not None) or (notification is not None)
 
 
 async def setup(bot: commands.Bot):
