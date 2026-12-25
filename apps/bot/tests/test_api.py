@@ -590,5 +590,193 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after_logout.status_code, 401)
 
 
+@unittest.skipUnless(HAS_API_DEPENDENCIES, "FastAPI and HTTPX are not installed")
+class LoadedExtensionApiIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        import sys
+        import discord
+        from discord.ext import commands
+        from unittest.mock import patch
+
+        from core.container import ServiceContainer
+        from cogs.rss_scheduler import RssScheduler
+
+        self._saved_modules = {
+            name: sys.modules.get(name)
+            for name in (
+                "cogs.slash.skill_commands",
+                "cogs.slash.party",
+                "cogs.rss_scheduler",
+            )
+        }
+        self._discord = discord
+        self.container = ServiceContainer.create(":memory:")
+        await self.container.init()
+
+        self.bot = commands.Bot(
+            command_prefix="!",
+            intents=discord.Intents.default(),
+            help_command=None,
+        )
+        self.bot.container = self.container
+        self.bot.guild_settings_service = self.container.guild_settings_service
+
+        # Simulate bot.py order: create_api runs before bot.load_extension reloads modules
+        def discord_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v10/users/@me/guilds":
+                return httpx.Response(
+                    200,
+                    json=[{"id": "100", "name": "Guild", "permissions": str(1 << 5)}],
+                )
+            return httpx.Response(404)
+
+        self.discord_http = httpx.AsyncClient(
+            transport=httpx.MockTransport(discord_handler)
+        )
+        self.app = create_api(
+            self.container.guild_settings_service,
+            self.bot,
+            config=ApiConfig(
+                client_id="cid",
+                client_secret="sec",
+                redirect_uri="https://example.test/api/auth/callback",
+                web_base_url="https://example.test/app",
+                session_cookie_secure=False,
+            ),
+            http_client=self.discord_http,
+            rss_feed_service=self.container.rss_feed_service,
+        )
+
+        # Load extensions (re-executes cog modules via discord.py load_extension)
+        await self.bot.load_extension("cogs.slash.skill_commands")
+        await self.bot.load_extension("cogs.slash.party")
+        await self.bot.load_extension("cogs.rss_scheduler")
+
+        # Verify loaded classes are distinct from pre-imported classes
+        self.assertIsNot(type(self.bot.get_cog("party")), PartyCommands)
+        self.assertIsNot(type(self.bot.get_cog("skill")), SkillCommands)
+        self.assertIsNot(type(self.bot.get_cog("rss_scheduler")), RssScheduler)
+
+        # Set up guild & channels on the real Bot instance
+        self.guild = Mock(spec=discord.Guild)
+        self.guild.id = 100
+        self.guild.roles = []
+        self.guild.categories = []
+
+        async def _empty_iter(*_args, **_kwargs):
+            if False:
+                yield None
+
+        def _make_channel(cid: int, name: str):
+            ch = Mock(spec=discord.TextChannel)
+            ch.id = cid
+            ch.name = name
+            ch.guild = self.guild
+            ch.category = None
+            ch.pins = Mock(side_effect=_empty_iter)
+            ch.history = Mock(side_effect=_empty_iter)
+            posted = Mock(spec=discord.Message)
+            posted.id = cid * 10
+            posted.pinned = True
+            posted.pin = AsyncMock()
+            ch.send = AsyncMock(return_value=posted)
+            return ch
+
+        self.skill_channel = _make_channel(1001, "🎯｜社群入口")
+        self.party_channel = _make_channel(1002, "🧛｜開房間")
+        self.rss_channel = _make_channel(1003, "📰｜新聞推播")
+        self.guild.text_channels = [
+            self.skill_channel,
+            self.party_channel,
+            self.rss_channel,
+        ]
+        self.guild.get_channel = Mock(
+            side_effect=lambda cid: {
+                1001: self.skill_channel,
+                1002: self.party_channel,
+                1003: self.rss_channel,
+            }.get(cid)
+        )
+        self._get_guild_patch = patch.object(
+            self.bot, "get_guild", side_effect=lambda gid: self.guild if gid == 100 else None
+        )
+        self._get_guild_patch.start()
+        self._get_channel_patch = patch.object(
+            self.bot,
+            "get_channel",
+            side_effect=lambda cid: {
+                1001: self.skill_channel,
+                1002: self.party_channel,
+                1003: self.rss_channel,
+            }.get(cid),
+        )
+        self._get_channel_patch.start()
+
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="https://example.test",
+        )
+        session_id = self.app.state.session_store.create(
+            {"id": "42", "username": "tester", "global_name": None},
+            "secret-access-token",
+            3600,
+        )
+        self.client.cookies.set(SESSION_COOKIE, session_id)
+
+    async def asyncTearDown(self):
+        import sys
+
+        self._get_channel_patch.stop()
+        self._get_guild_patch.stop()
+        await self.client.aclose()
+        await self.discord_http.aclose()
+        await self.bot.close()
+        await self.container.close()
+        for name, mod in self._saved_modules.items():
+            if mod is not None:
+                sys.modules[name] = mod
+
+    async def test_settings_put_and_rss_trigger_work_with_loaded_extensions(self):
+        from unittest.mock import patch
+
+        skill_cog = self.bot.get_cog("skill")
+        party_cog = self.bot.get_cog("party")
+        rss_cog = self.bot.get_cog("rss_scheduler")
+
+        with (
+            patch.object(skill_cog, "_refresh_panel", wraps=skill_cog._refresh_panel) as skill_spy,
+            patch.object(party_cog, "_refresh_panel", wraps=party_cog._refresh_panel) as party_spy,
+        ):
+            res = await self.client.put(
+                "/api/guilds/100/settings",
+                json={"skill_panel_title": "Loaded Title", "party_panel_channel": "1002"},
+            )
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["settings"]["party_panel_channel"], "1002")
+        skill_spy.assert_awaited_once()
+        party_spy.assert_awaited_once_with(self.party_channel)
+        self.party_channel.send.assert_awaited_once()
+
+        # Verify POST /rss-feeds/{id}/trigger resolves the loaded rss_scheduler cog
+        rule = await self.container.rss_feed_service.create_rule(
+            100,
+            {
+                "name": "Test Feed",
+                "feed_url": "https://example.com/feed.xml",
+                "channel_id": "1003",
+            },
+        )
+        with patch.object(
+            rss_cog,
+            "trigger_rule",
+            new=AsyncMock(return_value=(1, [], rule)),
+        ) as trigger_spy:
+            trig = await self.client.post(f"/api/guilds/100/rss-feeds/{rule.id}/trigger")
+
+        self.assertEqual(trig.status_code, 200)
+        trigger_spy.assert_awaited_once_with(100, rule.id, force=False)
+
+
 if __name__ == "__main__":
     unittest.main()

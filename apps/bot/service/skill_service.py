@@ -41,6 +41,20 @@ class SkillService:
         return None
 
     @staticmethod
+    def auto_skill_role_color(name: str) -> discord.Colour:
+        palette = [
+            discord.Colour.blue(),
+            discord.Colour.green(),
+            discord.Colour.purple(),
+            discord.Colour.orange(),
+            discord.Colour.teal(),
+            discord.Colour.magenta(),
+            discord.Colour.gold(),
+        ]
+        index = sum(ord(ch) for ch in name.strip().lower()) % len(palette)
+        return palette[index]
+
+    @staticmethod
     def skill_category_name(
         name: str, skill_prefix: str, emoji: str | None = None
     ) -> str:

@@ -17,9 +17,6 @@ from service.panel_service import find_panel_message, resolve_text_channel
 from service.rss_feed import RssFeedService
 from service.skill_service import SkillService
 from api.routers.rss_feeds import create_rss_feeds_router
-from cogs.rss_scheduler import RssScheduler
-from cogs.slash.party import PartyCommands
-from cogs.slash.skill_commands import SkillCommands
 
 
 logger = logging.getLogger(__name__)
@@ -542,7 +539,7 @@ def create_api(
         try:
             role = await guild.create_role(
                 name=role_name,
-                colour=SkillCommands._auto_skill_role_color(name),
+                colour=SkillService.auto_skill_role_color(name),
                 mentionable=True,
                 reason="Skill create via Web console",
             )
@@ -559,7 +556,7 @@ def create_api(
             skill_service.set_invite_code(guild_id, name)
 
             skill_cog = discord_bot.get_cog("skill")
-            if isinstance(skill_cog, SkillCommands):
+            if callable(getattr(skill_cog, "_refresh_panel", None)):
                 await skill_cog._refresh_panel(guild, settings)
         except discord_api.HTTPException as exc:
             logger.exception("Failed to create skill %s in guild %s", name, guild_id)
@@ -635,7 +632,7 @@ def create_api(
             skill_service.delete_invite_code(guild_id, name)
 
             skill_cog = discord_bot.get_cog("skill")
-            if isinstance(skill_cog, SkillCommands):
+            if callable(getattr(skill_cog, "_refresh_panel", None)):
                 await skill_cog._refresh_panel(guild, settings)
         except discord_api.HTTPException as exc:
             logger.exception("Failed to delete skill %s in guild %s", name, guild_id)
@@ -696,7 +693,7 @@ def create_api(
                         )
                     else:
                         skill_cog = discord_bot.get_cog("skill")
-                        if not isinstance(skill_cog, SkillCommands):
+                        if not callable(getattr(skill_cog, "_refresh_panel", None)):
                             raise RuntimeError("Skill panel commands are not ready.")
                         await skill_cog._refresh_panel(guild, settings)
                 if refresh_party:
@@ -739,7 +736,7 @@ def create_api(
                                     exc_info=True,
                                 )
                         party_cog = discord_bot.get_cog("party")
-                        if not isinstance(party_cog, PartyCommands):
+                        if not callable(getattr(party_cog, "_refresh_panel", None)):
                             raise RuntimeError("Party panel commands are not ready.")
                         await party_cog._refresh_panel(next_party_channel)
             except (discord_api.HTTPException, ValueError, RuntimeError) as exc:
@@ -762,10 +759,12 @@ def create_api(
             detail="RSS feed service is not initialized",
         )
 
-    def get_rss_scheduler() -> RssScheduler:
+    def get_rss_scheduler() -> Any:
         cog = discord_bot.get_cog("rss_scheduler")
-        if isinstance(cog, RssScheduler):
+        if callable(getattr(cog, "trigger_rule", None)):
             return cog
+        from cogs.rss_scheduler import RssScheduler
+
         return RssScheduler(discord_bot, rss_feed_service=get_rss_service())
 
     app.include_router(
