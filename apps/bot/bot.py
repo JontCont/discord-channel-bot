@@ -50,6 +50,7 @@ COGS = [
     "cogs.slash.party",
     "cogs.slash.leveling",
     "cogs.slash.help",
+    "cogs.rss_scheduler",
 ]
 
 
@@ -103,7 +104,11 @@ async def main() -> None:
     bot.guild_settings_service = container.guild_settings_service
 
     # 2. 建立並啟動 FastAPI 管理後台
-    api = create_api(bot.guild_settings_service, bot)
+    api = create_api(
+        bot.guild_settings_service,
+        bot,
+        rss_feed_service=container.rss_feed_service,
+    )
     api_server = uvicorn.Server(
         uvicorn.Config(api, host=API_HOST, port=API_PORT, log_level="info")
     )

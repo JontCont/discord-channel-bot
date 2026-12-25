@@ -113,8 +113,42 @@ export const settingsSchema = z
     xp_daily_base: z.number().int(),
     levelup_channel: z.string(),
     level_roles: z.array(z.tuple([z.number().int(), z.string(), z.number().int()])),
+    rss_feeds_enabled: z.boolean().default(true),
   })
   .strip()
+
+const rssFeedItemSchema = z.object({
+  title: z.string(),
+  link: z.string(),
+  summary: z.string().default(''),
+  published: z.string().default(''),
+  image_url: z.string().nullish(),
+})
+
+const rssFeedRuleSchema = z.object({
+  id: z.number().int(),
+  guild_id: z.string(),
+  name: z.string(),
+  feed_url: z.string(),
+  channel_id: z.string(),
+  enabled: z.boolean(),
+  schedule_type: z.enum(['daily', 'interval']),
+  schedule_time: z.string(),
+  interval_minutes: z.number().int(),
+  max_items: z.number().int(),
+  embed_title: z.string(),
+  embed_color: z.string(),
+  last_checked_at: z.string().nullish(),
+  last_posted_at: z.string().nullish(),
+  created_at: z.string(),
+  updated_at: z.string(),
+})
+
+const rssTriggerResultSchema = z.object({
+  posted_count: z.number().int(),
+  items: z.array(rssFeedItemSchema),
+  rule: rssFeedRuleSchema,
+})
 
 export type User = z.infer<typeof meSchema>
 export type Guild = z.infer<typeof guildSchema>
@@ -122,6 +156,21 @@ export type GuildCategory = z.infer<typeof categorySchema>
 export type GuildTextChannel = z.infer<typeof textChannelSchema>
 export type GuildSkill = z.infer<typeof skillSchema>
 export type GuildSettings = z.infer<typeof settingsSchema>
+export type RssFeedItem = z.infer<typeof rssFeedItemSchema>
+export type RssFeedRule = z.infer<typeof rssFeedRuleSchema>
+export type RssTriggerResult = z.infer<typeof rssTriggerResultSchema>
+export type RssFeedRuleInput = {
+  name: string
+  feed_url: string
+  channel_id: string
+  enabled?: boolean
+  schedule_type?: 'daily' | 'interval'
+  schedule_time?: string
+  interval_minutes?: number
+  max_items?: number
+  embed_title?: string
+  embed_color?: string
+}
 
 function unwrap<T>(data: unknown, key: string, schema: z.ZodType<T>): T {
   if (typeof data === 'object' && data !== null && key in data) {
@@ -214,6 +263,85 @@ export async function updateGuildSettings(
     { method: 'PUT', body: JSON.stringify(settings) },
   )
   return unwrap(data, 'settings', settingsSchema)
+}
+
+export async function listRssFeeds(guildId: string): Promise<RssFeedRule[]> {
+  return unwrap(
+    await apiRequest(`/api/guilds/${encodeURIComponent(guildId)}/rss-feeds`),
+    'rules',
+    z.array(rssFeedRuleSchema),
+  )
+}
+
+export async function createRssFeed(
+  guildId: string,
+  payload: RssFeedRuleInput,
+): Promise<RssFeedRule> {
+  return unwrap(
+    await apiRequest(`/api/guilds/${encodeURIComponent(guildId)}/rss-feeds`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+    'rule',
+    rssFeedRuleSchema,
+  )
+}
+
+export async function updateRssFeed(
+  guildId: string,
+  ruleId: number,
+  payload: Partial<RssFeedRuleInput>,
+): Promise<RssFeedRule> {
+  return unwrap(
+    await apiRequest(
+      `/api/guilds/${encodeURIComponent(guildId)}/rss-feeds/${ruleId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+    'rule',
+    rssFeedRuleSchema,
+  )
+}
+
+export async function deleteRssFeed(guildId: string, ruleId: number): Promise<void> {
+  await apiRequest(
+    `/api/guilds/${encodeURIComponent(guildId)}/rss-feeds/${ruleId}`,
+    { method: 'DELETE' },
+  )
+}
+
+export async function previewRssFeed(
+  guildId: string,
+  payload: { feed_url: string; max_items?: number },
+): Promise<RssFeedItem[]> {
+  return unwrap(
+    await apiRequest(
+      `/api/guilds/${encodeURIComponent(guildId)}/rss-feeds/preview`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+    'items',
+    z.array(rssFeedItemSchema),
+  )
+}
+
+export async function triggerRssFeed(
+  guildId: string,
+  ruleId: number,
+  payload?: { force?: boolean },
+): Promise<RssTriggerResult> {
+  const data = await apiRequest(
+    `/api/guilds/${encodeURIComponent(guildId)}/rss-feeds/${ruleId}/trigger`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ force: payload?.force ?? false }),
+    },
+  )
+  return rssTriggerResultSchema.parse(data)
 }
 
 export function guildIconUrl(guild: Guild): string | undefined {

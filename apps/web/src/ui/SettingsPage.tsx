@@ -10,6 +10,7 @@ import {
   Loader2,
   Megaphone,
   Mic,
+  Rss,
   Save,
   Sparkles,
   SquareTerminal,
@@ -18,7 +19,13 @@ import {
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { getGuildChannels, getGuildSettings, getGuilds, updateGuildSettings } from '../api'
+import {
+  getGuildChannels,
+  getGuildSettings,
+  getGuilds,
+  listRssFeeds,
+  updateGuildSettings,
+} from '../api'
 import {
   formToSettings,
   createSettingsFormSchema,
@@ -28,11 +35,12 @@ import {
 } from '../settings-form'
 import { ErrorState, LoadingState } from './States'
 import { LevelRolesEditor } from './LevelRolesEditor'
+import { RssFeedsManager } from './RssFeedsManager'
 import { SkillsManager } from './SkillsManager'
 
-type ModuleView = 'dashboard' | 'voice' | 'skills' | 'roomPanel' | 'leveling' | 'slash'
+type ModuleView = 'dashboard' | 'voice' | 'skills' | 'roomPanel' | 'leveling' | 'rssFeeds' | 'slash'
 
-const MODULE_FIELDS: Record<'voice' | 'skills' | 'roomPanel' | 'leveling', (keyof SettingsFormValues)[]> = {
+const MODULE_FIELDS: Record<'voice' | 'skills' | 'roomPanel' | 'leveling' | 'rssFeeds', (keyof SettingsFormValues)[]> = {
   voice: [
     'auto_voice_enabled',
     'auto_voice_trigger',
@@ -77,6 +85,7 @@ const MODULE_FIELDS: Record<'voice' | 'skills' | 'roomPanel' | 'leveling', (keyo
     'levelup_channel',
     'level_roles',
   ],
+  rssFeeds: ['rss_feeds_enabled'],
 }
 
 const slashCommandGroups = [
@@ -191,6 +200,10 @@ export function SettingsPage() {
   const channels = useQuery({
     queryKey: ['guild-channels', guildId],
     queryFn: () => getGuildChannels(guildId),
+  })
+  const rssFeeds = useQuery({
+    queryKey: ['guild-rss-feeds', guildId],
+    queryFn: () => listRssFeeds(guildId),
   })
 
   const form = useForm<SettingsFormValues, unknown, ValidSettingsFormValues>({
@@ -310,6 +323,19 @@ export function SettingsPage() {
         t('settings.dashboard.levelRolesCount', { count: levelRolesCount }),
       ],
     },
+    {
+      id: 'rssFeeds',
+      icon: <Rss aria-hidden="true" />,
+      title: t('settings.tabs.rssFeeds'),
+      description: t('settings.sections.rssFeeds.description'),
+      isEnabled: values.rss_feeds_enabled ?? true,
+      pills: [
+        t('settings.dashboard.rssRulesCount', { count: rssFeeds.data?.length ?? 0 }),
+        t('settings.dashboard.rssActiveCount', {
+          count: rssFeeds.data?.filter((rule) => rule.enabled).length ?? 0,
+        }),
+      ],
+    },
   ]
 
   const handleToggleModule = (id: keyof typeof MODULE_FIELDS, checked: boolean) => {
@@ -322,6 +348,8 @@ export function SettingsPage() {
       form.setValue('party_enabled', checked, { shouldDirty: true, shouldTouch: true, shouldValidate: true })
     } else if (id === 'leveling') {
       form.setValue('leveling_enabled', checked, { shouldDirty: true, shouldTouch: true, shouldValidate: true })
+    } else if (id === 'rssFeeds') {
+      form.setValue('rss_feeds_enabled', checked, { shouldDirty: true, shouldTouch: true, shouldValidate: true })
     }
   }
 
@@ -853,6 +881,40 @@ export function SettingsPage() {
                       </span>
                     )}
                   </div>
+                </section>
+              </div>
+
+              <div hidden={activeView !== 'rssFeeds'} className="module-sections">
+                <section className="settings-section" aria-labelledby="rss-feeds-title">
+                  <div className="section-heading has-switch">
+                    <div>
+                      <h2 id="rss-feeds-title">{t('settings.sections.rssFeeds.title')}</h2>
+                      <p>{t('settings.sections.rssFeeds.description')}</p>
+                    </div>
+                    <ToggleSwitch
+                      label={values.rss_feeds_enabled ? t('common.enabled') : t('common.disabled')}
+                      checked={values.rss_feeds_enabled ?? true}
+                      onChange={(checked) =>
+                        form.setValue('rss_feeds_enabled', checked, {
+                          shouldDirty: true,
+                          shouldTouch: true,
+                          shouldValidate: true,
+                        })
+                      }
+                    />
+                  </div>
+                  {!values.rss_feeds_enabled && (
+                    <div className="module-disabled-banner">{t('common.disabledNotice')}</div>
+                  )}
+                </section>
+
+                <section className="settings-section" aria-label={t('settings.sections.rssFeeds.title')}>
+                  <RssFeedsManager
+                    guildId={guildId}
+                    channels={channels.data ?? []}
+                    channelsLoading={channels.isLoading}
+                    moduleEnabled={values.rss_feeds_enabled ?? true}
+                  />
                 </section>
               </div>
             </form>

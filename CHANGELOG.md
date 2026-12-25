@@ -6,6 +6,25 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 00
+
+整合 Web 後台管理的多來源 RSS / Atom 新聞訂閱推播功能至 Bot 與設定控制台
+
+### feature
+
+- 新增多來源 RSS 2.0 / Atom 推播領域模型、SQLite 持久化層（`apps/bot/models/rss_feed.py`、`apps/bot/repository/rss_feed_db.py`，支援 `rss_feed_rules` 與 `ON DELETE CASCADE` 去重表 `rss_posted_items`）與服務層（`apps/bot/service/rss_feed.py`，包含 HTML 清理、圖片／縮圖擷取、台北時區 UTC+8 fallback、排程到期判斷與規則驗證），並註冊至 `ServiceContainer`。
+- 新增 FastAPI Router（`apps/bot/api/routers/rss_feeds.py`），提供 per-guild 多規則 CRUD、`POST /preview` 測試抓取預覽與 `POST /{rule_id}/trigger` 手動立即推播（支援 `force` 忽略去重），並於 `GuildSettings` 新增 `rss_feeds_enabled` 全域開關。
+- 新增無 Slash 指令的背景排程 Cog（`apps/bot/cogs/rss_scheduler.py`），每分鐘檢查到期規則並以自訂 Embed 標題、色碼與縮圖發送至目標頻道（支援 `get_channel` 與 `fetch_channel` fallback）；移除舊有硬編碼 iThome 設定與 `/ithome-news` 指令。
+- 新增 Web 設定後台 RSS / Atom 管理介面（`apps/web/src/ui/RssFeedsManager.tsx`），整合至 `SettingsPage.tsx` Dashboard 與側邊欄，支援規則 CRUD、測試預覽面板、手動觸發、Mock 模式（`apps/web/src/mock-api.ts`）與繁中／英／日三語系（`apps/web/src/i18n.ts`）。
+
+### test
+
+- 新增 `apps/bot/tests/test_rss_feed.py`：涵蓋 RSS 2.0 / Atom 解析、HTML 清理與圖片擷取、時區 fallback、`RssFeedDB` CRUD 與 cascade 去重、`daily`/`interval` 排程到期判斷、`RssScheduler` Embed 與頻道 fallback，以及 FastAPI router 端點測試。
+
+### docs
+
+- 更新 `README.md`、`README.en.md` 與 `.env.example`，移除舊有 `ITHOME_NEWS_*` 環境變數與 `/ithome-news` 說明，補上 Web 後台管理的 RSS / Atom 訂閱推播功能介紹。
+
 ## 2026-11-19 - 01
 
 新增現代化產品功能介紹首頁、CSS 動態視覺動畫與首頁架構文件

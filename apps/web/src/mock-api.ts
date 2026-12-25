@@ -1,5 +1,12 @@
 // Mock backend for `pnpm run web:mock`. Active only in Vite `mock` mode; no login or API server needed.
-import { ApiError, type GuildSettings, type GuildSkill } from './api'
+import {
+  ApiError,
+  type GuildSettings,
+  type GuildSkill,
+  type RssFeedItem,
+  type RssFeedRule,
+  type RssFeedRuleInput,
+} from './api'
 import { MOCK_GUILD_ID } from './mock-constants'
 
 const user = {
@@ -72,11 +79,14 @@ function defaultSettings(): GuildSettings {
       [20, '💎 湯友 LV20 湯中豪傑', 0x9b59b6],
       [50, '🏆 湯友 LV50 湯神', 0xffd700],
     ],
+    rss_feeds_enabled: true,
   }
 }
 
 const store = new Map<string, GuildSettings>()
 const skillsStore = new Map<string, GuildSkill[]>()
+const rssFeedsStore = new Map<string, RssFeedRule[]>()
+let nextRssRuleId = 1
 
 function randomInviteCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -136,6 +146,39 @@ function getMockSkills(guildId: string): GuildSkill[] {
   return skillsStore.get(guildId)!.map((skill) => ({
     ...skill,
     direct_join: directSet.has(skill.name),
+  }))
+}
+
+function getMockRssFeeds(guildId: string): RssFeedRule[] {
+  if (!rssFeedsStore.has(guildId)) rssFeedsStore.set(guildId, [])
+  return rssFeedsStore.get(guildId)!
+}
+
+function validateMockFeedUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    throw new ApiError('feed_url is required', 422)
+  }
+  const normalized = rawUrl.trim()
+  try {
+    const parsed = new URL(normalized)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('invalid protocol')
+    }
+    return normalized
+  } catch {
+    throw new ApiError('feed_url must be a valid http:// or https:// URL', 422)
+  }
+}
+
+function buildMockFeedItems(feedUrl: string, maxItems: number): RssFeedItem[] {
+  const host = new URL(feedUrl).hostname
+  const now = new Date().toISOString()
+  return Array.from({ length: Math.min(3, maxItems) }, (_, index) => ({
+    title: `[Mock] ${host} 最新文章 #${index + 1}`,
+    link: `${feedUrl.replace(/\/$/, '')}/article-${index + 1}`,
+    summary: `這是來自 ${host} 的第 ${index + 1} 則模擬 RSS/Atom 文章摘要（已清理 HTML 標籤）。`,
+    published: now,
+    image_url: null,
   }))
 }
 
@@ -211,6 +254,102 @@ export async function mockRequest(path: string, init?: RequestInit): Promise<unk
       skillsStore.set(
         guildId,
         currentSkills.filter((s) => s.name !== skillName),
+      )
+      return delay(null)
+    }
+  }
+
+  const rssCollectionMatch = /^\/api\/guilds\/([^/]+)\/rss-feeds$/.exec(path)
+  if (rssCollectionMatch) {
+    const guildId = decodeURIComponent(rssCollectionMatch[1]!)
+    const rules = getMockRssFeeds(guildId)
+    if (method === 'GET') {
+      return delay({ rules })
+    }
+    if (method === 'POST') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Partial<RssFeedRuleInput>
+      const name = (body.name ?? '').trim()
+      if (!name) throw new ApiError('name is required', 422)
+      const feedUrl = validateMockFeedUrl(body.feed_url)
+      if (!body.channel_id) throw new ApiError('channel_id is required', 422)
+      const now = new Date().toISOString()
+      const created: RssFeedRule = {
+        id: nextRssRuleId++,
+        guild_id: guildId,
+        name,
+        feed_url: feedUrl,
+        channel_id: String(body.channel_id),
+        enabled: body.enabled ?? true,
+        schedule_type: body.schedule_type ?? 'daily',
+        schedule_time: body.schedule_time ?? '08:00',
+        interval_minutes: body.interval_minutes ?? 60,
+        max_items: body.max_items ?? 5,
+        embed_title: (body.embed_title ?? '').trim(),
+        embed_color: (body.embed_color ?? '#5865F2').toUpperCase(),
+        last_checked_at: null,
+        last_posted_at: null,
+        created_at: now,
+        updated_at: now,
+      }
+      rssFeedsStore.set(guildId, [...rules, created])
+      return delay({ rule: created })
+    }
+  }
+
+  const rssPreviewMatch = /^\/api\/guilds\/([^/]+)\/rss-feeds\/preview$/.exec(path)
+  if (rssPreviewMatch && method === 'POST') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as { feed_url?: string; max_items?: number }
+    const feedUrl = validateMockFeedUrl(body.feed_url)
+    const maxItems = Math.max(1, Math.min(10, Number(body.max_items ?? 5)))
+    return delay({ items: buildMockFeedItems(feedUrl, maxItems) })
+  }
+
+  const rssItemMatch = /^\/api\/guilds\/([^/]+)\/rss-feeds\/(\d+)(?:\/(trigger))?$/.exec(path)
+  if (rssItemMatch) {
+    const guildId = decodeURIComponent(rssItemMatch[1]!)
+    const ruleId = Number(rssItemMatch[2]!)
+    const action = rssItemMatch[3]
+    const rules = getMockRssFeeds(guildId)
+    const existing = rules.find((rule) => rule.id === ruleId)
+    if (!existing) throw new ApiError('RSS feed rule not found', 404)
+
+    if (action === 'trigger' && method === 'POST') {
+      const now = new Date().toISOString()
+      const items = buildMockFeedItems(existing.feed_url, existing.max_items)
+      const updatedRule: RssFeedRule = {
+        ...existing,
+        last_checked_at: now,
+        last_posted_at: now,
+      }
+      rssFeedsStore.set(
+        guildId,
+        rules.map((rule) => (rule.id === ruleId ? updatedRule : rule)),
+      )
+      return delay({ posted_count: items.length, items, rule: updatedRule })
+    }
+
+    if (!action && method === 'PUT') {
+      const body = JSON.parse(String(init?.body ?? '{}')) as Partial<RssFeedRuleInput>
+      const feedUrl = body.feed_url !== undefined ? validateMockFeedUrl(body.feed_url) : existing.feed_url
+      const updatedRule: RssFeedRule = {
+        ...existing,
+        ...body,
+        feed_url: feedUrl,
+        embed_title: body.embed_title !== undefined ? body.embed_title.trim() : existing.embed_title,
+        embed_color: body.embed_color !== undefined ? body.embed_color.toUpperCase() : existing.embed_color,
+        updated_at: new Date().toISOString(),
+      }
+      rssFeedsStore.set(
+        guildId,
+        rules.map((rule) => (rule.id === ruleId ? updatedRule : rule)),
+      )
+      return delay({ rule: updatedRule })
+    }
+
+    if (!action && method === 'DELETE') {
+      rssFeedsStore.set(
+        guildId,
+        rules.filter((rule) => rule.id !== ruleId),
       )
       return delay(null)
     }
