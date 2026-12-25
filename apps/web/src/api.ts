@@ -138,6 +138,10 @@ const rssFeedRuleSchema = z.object({
   max_items: z.number().int(),
   embed_title: z.string(),
   embed_color: z.string(),
+  embed_layout: z.enum(['cards', 'compact_list', 'headline']).default('cards'),
+  embed_image_mode: z.enum(['thumbnail', 'banner', 'none']).default('thumbnail'),
+  embed_summary_length: z.number().int().min(0).max(500).default(150),
+  embed_show_footer: z.boolean().default(true),
   last_checked_at: z.string().nullish(),
   last_posted_at: z.string().nullish(),
   created_at: z.string(),
@@ -159,6 +163,8 @@ export type GuildSettings = z.infer<typeof settingsSchema>
 export type RssFeedItem = z.infer<typeof rssFeedItemSchema>
 export type RssFeedRule = z.infer<typeof rssFeedRuleSchema>
 export type RssTriggerResult = z.infer<typeof rssTriggerResultSchema>
+export type EmbedLayout = RssFeedRule['embed_layout']
+export type EmbedImageMode = RssFeedRule['embed_image_mode']
 export type RssFeedRuleInput = {
   name: string
   feed_url: string
@@ -170,6 +176,10 @@ export type RssFeedRuleInput = {
   max_items?: number
   embed_title?: string
   embed_color?: string
+  embed_layout?: EmbedLayout
+  embed_image_mode?: EmbedImageMode
+  embed_summary_length?: number
+  embed_show_footer?: boolean
 }
 
 function unwrap<T>(data: unknown, key: string, schema: z.ZodType<T>): T {

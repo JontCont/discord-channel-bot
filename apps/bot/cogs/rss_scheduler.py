@@ -37,38 +37,158 @@ def _embed_char_count(embed: discord.Embed) -> int:
     return total
 
 
-def build_embeds(rule: RssFeedRule, items: list[RssFeedItem]) -> list[discord.Embed]:
-    """Build up to 10 compact Discord Embeds (one per item) within Discord's 6000-char budget."""
-    if not items:
-        return []
+def _apply_embed_image(
+    embed: discord.Embed, image_url: str | None, image_mode: str
+) -> None:
+    if not image_url or image_mode == "none":
+        return
+    if image_mode == "banner":
+        embed.set_image(url=image_url)
+    else:
+        embed.set_thumbnail(url=image_url)
 
-    color_val = _parse_embed_color(rule.embed_color)
-    header = (rule.embed_title.strip() or rule.name)[:256]
+
+def _format_footer(header: str, published: str | None = None) -> str:
+    text = f"{header} • {published}" if published else header
+    return text[:2048]
+
+
+def _format_item_summary(summary: str, summary_length: int) -> str | None:
+    if summary_length <= 0 or not summary:
+        return None
+    cleaned = truncate_summary(summary, max_length=summary_length)
+    return cleaned or None
+
+
+def _build_bullet_description(
+    items: list[RssFeedItem],
+    *,
+    summary_length: int,
+    include_published: bool,
+    limit: int = 4096,
+) -> str:
+    """Join markdown article links and optional short summaries within `limit`."""
+    blocks: list[str] = []
+    total = 0
+    for item in items:
+        line = f"• [{item.title}]({item.link})"
+        if include_published and item.published:
+            line += f" ({item.published})"
+        snippet = _format_item_summary(item.summary, summary_length)
+        if snippet:
+            line += f"\n  {snippet}"
+        added = len(line) + (1 if blocks else 0)
+        if total + added > limit:
+            break
+        blocks.append(line)
+        total += added
+    return "\n".join(blocks)
+
+
+def _build_cards_embeds(
+    rule: RssFeedRule, items: list[RssFeedItem], *, color_val: int, header: str
+) -> list[discord.Embed]:
     embeds: list[discord.Embed] = []
     total_chars = 0
-
     for i, item in enumerate(items[:MAX_EMBEDS_PER_MESSAGE]):
         embed = discord.Embed(
             title=item.title[:256],
-            description=truncate_summary(item.summary),
+            description=_format_item_summary(item.summary, rule.embed_summary_length),
             color=color_val,
             url=item.link,
         )
         if i == 0:
             embed.set_author(name=header)
-        if item.image_url:
-            embed.set_thumbnail(url=item.image_url)
-
-        footer_text = f"{header} • {item.published}" if item.published else header
-        embed.set_footer(text=footer_text[:2048])
+        _apply_embed_image(embed, item.image_url, rule.embed_image_mode)
+        if rule.embed_show_footer:
+            embed.set_footer(text=_format_footer(header, item.published))
 
         embed_chars = _embed_char_count(embed)
         if total_chars + embed_chars > MAX_TOTAL_EMBED_CHARS:
             break
         embeds.append(embed)
         total_chars += embed_chars
-
     return embeds
+
+
+def _build_compact_list_embeds(
+    rule: RssFeedRule, items: list[RssFeedItem], *, color_val: int, header: str
+) -> list[discord.Embed]:
+    batch = items[:MAX_EMBEDS_PER_MESSAGE]
+    footer_text = _format_footer(header) if rule.embed_show_footer else ""
+    overhead = len(header) + len(footer_text)
+    desc_limit = min(4096, max(0, MAX_TOTAL_EMBED_CHARS - overhead))
+    description = _build_bullet_description(
+        batch,
+        summary_length=rule.embed_summary_length,
+        include_published=rule.embed_show_footer,
+        limit=desc_limit,
+    )
+    embed = discord.Embed(
+        title=header,
+        description=description or None,
+        color=color_val,
+    )
+    first_image = next((item.image_url for item in batch if item.image_url), None)
+    _apply_embed_image(embed, first_image, rule.embed_image_mode)
+    if rule.embed_show_footer:
+        embed.set_footer(text=footer_text)
+    return [embed]
+
+
+def _build_headline_embeds(
+    rule: RssFeedRule, items: list[RssFeedItem], *, color_val: int, header: str
+) -> list[discord.Embed]:
+    headline = items[0]
+    headline_embed = discord.Embed(
+        title=headline.title[:256],
+        description=_format_item_summary(headline.summary, rule.embed_summary_length),
+        color=color_val,
+        url=headline.link,
+    )
+    headline_embed.set_author(name=header)
+    _apply_embed_image(headline_embed, headline.image_url, rule.embed_image_mode)
+    if rule.embed_show_footer:
+        headline_embed.set_footer(text=_format_footer(header, headline.published))
+
+    embeds = [headline_embed]
+    rest = items[1:MAX_EMBEDS_PER_MESSAGE]
+    if rest:
+        list_title = f"{header} — 更多資訊"[:256]
+        list_footer = _format_footer(header) if rule.embed_show_footer else ""
+        used = _embed_char_count(headline_embed) + len(list_title) + len(list_footer)
+        desc_limit = min(4096, max(0, MAX_TOTAL_EMBED_CHARS - used))
+        description = _build_bullet_description(
+            rest,
+            summary_length=min(rule.embed_summary_length, 100) if rule.embed_summary_length > 0 else 0,
+            include_published=False,
+            limit=desc_limit,
+        )
+        if description:
+            list_embed = discord.Embed(
+                title=list_title,
+                description=description,
+                color=color_val,
+            )
+            if rule.embed_show_footer:
+                list_embed.set_footer(text=list_footer)
+            embeds.append(list_embed)
+    return embeds
+
+
+def build_embeds(rule: RssFeedRule, items: list[RssFeedItem]) -> list[discord.Embed]:
+    """Build Discord Embeds according to rule layout, image mode, summary length, and footer config."""
+    if not items:
+        return []
+
+    color_val = _parse_embed_color(rule.embed_color)
+    header = (rule.embed_title.strip() or rule.name)[:256]
+
+    if rule.embed_layout == "compact_list":
+        return _build_compact_list_embeds(rule, items, color_val=color_val, header=header)
+    if rule.embed_layout == "headline":
+        return _build_headline_embeds(rule, items, color_val=color_val, header=header)
+    return _build_cards_embeds(rule, items, color_val=color_val, header=header)
 
 
 class RssScheduler(commands.Cog, name="rss_scheduler"):

@@ -34,7 +34,9 @@ _IMG_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc=["']([^"']+)["']""", re.IGNORECAS
 _IMAGE_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif)(?:[?#].*)?$", re.IGNORECASE)
 _BLOCK_END_TAGS = frozenset({"p", "div", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "tr"})
 _SKIP_TEXT_TAGS = frozenset({"script", "style"})
-SUMMARY_MAX_LENGTH = 150
+SUMMARY_MAX_LENGTH = 500
+ALLOWED_EMBED_LAYOUTS = frozenset({"cards", "compact_list", "headline"})
+ALLOWED_EMBED_IMAGE_MODES = frozenset({"thumbnail", "banner", "none"})
 
 
 def get_taipei_tz() -> tzinfo:
@@ -102,6 +104,8 @@ def clean_html(raw: str) -> str:
 def truncate_summary(text: str, max_length: int = SUMMARY_MAX_LENGTH) -> str:
     """Collapse whitespace/newlines to spaces and truncate with ellipsis."""
     normalized = re.sub(r"\s+", " ", text or "").strip()
+    if max_length <= 0:
+        return ""
     if len(normalized) <= max_length:
         return normalized
     return normalized[:max_length].rstrip() + "..."
@@ -383,6 +387,30 @@ def _validate_embed_color(value: Any) -> str:
     return value.strip().upper()
 
 
+def _validate_embed_layout(value: Any) -> str:
+    if value not in ALLOWED_EMBED_LAYOUTS:
+        raise ValueError("embed_layout must be 'cards', 'compact_list', or 'headline'")
+    return str(value)
+
+
+def _validate_embed_image_mode(value: Any) -> str:
+    if value not in ALLOWED_EMBED_IMAGE_MODES:
+        raise ValueError("embed_image_mode must be 'thumbnail', 'banner', or 'none'")
+    return str(value)
+
+
+def _validate_embed_summary_length(value: Any) -> int:
+    if type(value) is not int or value < 0 or value > 500:
+        raise ValueError("embed_summary_length must be an integer between 0 and 500")
+    return value
+
+
+def _validate_bool(value: Any, field_name: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a boolean")
+    return value
+
+
 def _parse_iso(ts: str) -> datetime:
     dt = datetime.fromisoformat(ts)
     if dt.tzinfo is None:
@@ -483,9 +511,10 @@ class RssFeedService:
         if not isinstance(payload, Mapping):
             raise TypeError("payload must be a mapping")
 
-        enabled = payload.get("enabled", True)
-        if not isinstance(enabled, bool):
-            raise ValueError("enabled must be a boolean")
+        enabled = _validate_bool(payload.get("enabled", True), "enabled")
+        embed_show_footer = _validate_bool(
+            payload.get("embed_show_footer", True), "embed_show_footer"
+        )
 
         now_iso = datetime.now(TAIPEI_TZ).isoformat()
         return await self._db.create_rule(
@@ -500,6 +529,14 @@ class RssFeedService:
             max_items=validate_max_items(payload.get("max_items", 5)),
             embed_title=_validate_embed_title(payload.get("embed_title", "")),
             embed_color=_validate_embed_color(payload.get("embed_color", "#5865F2")),
+            embed_layout=_validate_embed_layout(payload.get("embed_layout", "cards")),
+            embed_image_mode=_validate_embed_image_mode(
+                payload.get("embed_image_mode", "thumbnail")
+            ),
+            embed_summary_length=_validate_embed_summary_length(
+                payload.get("embed_summary_length", 150)
+            ),
+            embed_show_footer=embed_show_footer,
             created_at=now_iso,
         )
 
@@ -521,19 +558,21 @@ class RssFeedService:
             "max_items": validate_max_items,
             "embed_title": _validate_embed_title,
             "embed_color": _validate_embed_color,
+            "embed_layout": _validate_embed_layout,
+            "embed_image_mode": _validate_embed_image_mode,
+            "embed_summary_length": _validate_embed_summary_length,
         }
+        bool_fields = {"enabled", "embed_show_footer"}
 
-        unknown = set(payload) - (set(validators) | {"enabled"})
+        unknown = set(payload) - (set(validators) | bool_fields)
         if unknown:
             names = ", ".join(sorted(str(key) for key in unknown))
             raise ValueError(f"unknown rule fields: {names}")
 
         updates: dict[str, Any] = {}
         for key, value in payload.items():
-            if key == "enabled":
-                if not isinstance(value, bool):
-                    raise ValueError("enabled must be a boolean")
-                updates["enabled"] = value
+            if key in bool_fields:
+                updates[key] = _validate_bool(value, key)
             else:
                 updates[key] = validators[key](value)
 

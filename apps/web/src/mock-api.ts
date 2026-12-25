@@ -172,13 +172,22 @@ function validateMockFeedUrl(rawUrl: unknown): string {
 
 function buildMockFeedItems(feedUrl: string, maxItems: number): RssFeedItem[] {
   const host = new URL(feedUrl).hostname
-  const now = new Date().toISOString()
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const taipeiNow = new Date(now.getTime() + 8 * 60 * 60 * 1000)
+  const formatted = `${taipeiNow.getUTCFullYear()}/${pad(taipeiNow.getUTCMonth() + 1)}/${pad(taipeiNow.getUTCDate())} ${pad(taipeiNow.getUTCHours())}:${pad(taipeiNow.getUTCMinutes())}`
+  const svgThumb =
+    'data:image/svg+xml;utf8,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180"><rect width="320" height="180" rx="12" fill="#5865F2"/><text x="50%" y="52%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="22" font-weight="700">RSS PREVIEW</text></svg>',
+    )
+
   return Array.from({ length: Math.min(3, maxItems) }, (_, index) => ({
     title: `[Mock] ${host} 最新文章 #${index + 1}`,
     link: `${feedUrl.replace(/\/$/, '')}/article-${index + 1}`,
-    summary: `這是來自 ${host} 的第 ${index + 1} 則模擬 RSS/Atom 文章摘要（已清理 HTML 標籤）。`,
-    published: now,
-    image_url: null,
+    summary: `這是來自 ${host} 的第 ${index + 1} 則模擬 RSS/Atom 文章摘要（已清理 HTML 標籤並正規化空白），支援動態調整摘要截斷長度與圖片顯示模式，協助您在儲存規則前即時確認 Discord Embed 排版效果。`,
+    published: formatted,
+    image_url: index < 2 ? svgThumb : null,
   }))
 }
 
@@ -286,6 +295,10 @@ export async function mockRequest(path: string, init?: RequestInit): Promise<unk
         max_items: body.max_items ?? 5,
         embed_title: (body.embed_title ?? '').trim(),
         embed_color: (body.embed_color ?? '#5865F2').toUpperCase(),
+        embed_layout: body.embed_layout ?? 'cards',
+        embed_image_mode: body.embed_image_mode ?? 'thumbnail',
+        embed_summary_length: body.embed_summary_length ?? 150,
+        embed_show_footer: body.embed_show_footer ?? true,
         last_checked_at: null,
         last_posted_at: null,
         created_at: now,
@@ -337,6 +350,10 @@ export async function mockRequest(path: string, init?: RequestInit): Promise<unk
         feed_url: feedUrl,
         embed_title: body.embed_title !== undefined ? body.embed_title.trim() : existing.embed_title,
         embed_color: body.embed_color !== undefined ? body.embed_color.toUpperCase() : existing.embed_color,
+        embed_layout: body.embed_layout ?? existing.embed_layout,
+        embed_image_mode: body.embed_image_mode ?? existing.embed_image_mode,
+        embed_summary_length: body.embed_summary_length ?? existing.embed_summary_length,
+        embed_show_footer: body.embed_show_footer ?? existing.embed_show_footer,
         updated_at: new Date().toISOString(),
       }
       rssFeedsStore.set(
