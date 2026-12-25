@@ -24,8 +24,19 @@ _ALLOWED_UPDATE_COLUMNS = frozenset(
         "max_items",
         "embed_title",
         "embed_color",
+        "embed_layout",
+        "embed_image_mode",
+        "embed_summary_length",
+        "embed_show_footer",
         "updated_at",
     }
+)
+
+_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("embed_layout", "TEXT NOT NULL DEFAULT 'cards'"),
+    ("embed_image_mode", "TEXT NOT NULL DEFAULT 'thumbnail'"),
+    ("embed_summary_length", "INTEGER NOT NULL DEFAULT 150"),
+    ("embed_show_footer", "INTEGER NOT NULL DEFAULT 1"),
 )
 
 
@@ -58,6 +69,10 @@ class RssFeedDB:
                 max_items        INTEGER NOT NULL DEFAULT 5,
                 embed_title      TEXT NOT NULL DEFAULT '',
                 embed_color      TEXT NOT NULL DEFAULT '#5865F2',
+                embed_layout     TEXT NOT NULL DEFAULT 'cards',
+                embed_image_mode TEXT NOT NULL DEFAULT 'thumbnail',
+                embed_summary_length INTEGER NOT NULL DEFAULT 150,
+                embed_show_footer INTEGER NOT NULL DEFAULT 1,
                 last_checked_at  TEXT DEFAULT NULL,
                 last_posted_at   TEXT DEFAULT NULL,
                 created_at       TEXT NOT NULL,
@@ -75,6 +90,13 @@ class RssFeedDB:
             );
             """
         )
+        async with self._db.execute("PRAGMA table_info(rss_feed_rules)") as cur:
+            columns = {str(row["name"]) for row in await cur.fetchall()}
+        for col_name, col_def in _MIGRATION_COLUMNS:
+            if col_name not in columns:
+                await self._db.execute(
+                    f"ALTER TABLE rss_feed_rules ADD COLUMN {col_name} {col_def}"
+                )
         await self._db.commit()
 
     async def close(self) -> None:
@@ -103,6 +125,10 @@ class RssFeedDB:
             max_items=int(row["max_items"]),
             embed_title=str(row["embed_title"]),
             embed_color=str(row["embed_color"]),
+            embed_layout=str(row["embed_layout"]),
+            embed_image_mode=str(row["embed_image_mode"]),
+            embed_summary_length=int(row["embed_summary_length"]),
+            embed_show_footer=bool(row["embed_show_footer"]),
             last_checked_at=row["last_checked_at"],
             last_posted_at=row["last_posted_at"],
             created_at=str(row["created_at"]),
@@ -152,6 +178,10 @@ class RssFeedDB:
         max_items: int,
         embed_title: str,
         embed_color: str,
+        embed_layout: str = "cards",
+        embed_image_mode: str = "thumbnail",
+        embed_summary_length: int = 150,
+        embed_show_footer: bool = True,
         created_at: str,
     ) -> RssFeedRule:
         """Insert a new RSS feed rule and return the persisted entity."""
@@ -162,9 +192,10 @@ class RssFeedDB:
                 guild_id, name, feed_url, channel_id, enabled,
                 schedule_type, schedule_time, interval_minutes,
                 max_items, embed_title, embed_color,
+                embed_layout, embed_image_mode, embed_summary_length, embed_show_footer,
                 created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 guild_id,
@@ -178,6 +209,10 @@ class RssFeedDB:
                 max_items,
                 embed_title,
                 embed_color,
+                embed_layout,
+                embed_image_mode,
+                embed_summary_length,
+                int(embed_show_footer),
                 created_at,
                 created_at,
             ),
@@ -198,7 +233,7 @@ class RssFeedDB:
         """Update whitelisted columns of an existing rule and return it."""
         db = self._ensure_initialized()
         safe_fields = {
-            key: (int(value) if key == "enabled" else value)
+            key: (int(value) if key in {"enabled", "embed_show_footer"} else value)
             for key, value in fields.items()
             if key in _ALLOWED_UPDATE_COLUMNS
         }

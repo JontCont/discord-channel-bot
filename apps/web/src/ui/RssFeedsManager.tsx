@@ -22,6 +22,8 @@ import {
   previewRssFeed,
   triggerRssFeed,
   updateRssFeed,
+  type EmbedImageMode,
+  type EmbedLayout,
   type GuildTextChannel,
   type RssFeedItem,
   type RssFeedRule,
@@ -46,11 +48,16 @@ type RuleFormState = {
   max_items: string
   embed_title: string
   embed_color: string
+  embed_layout: EmbedLayout
+  embed_image_mode: EmbedImageMode
+  embed_summary_length: string
+  embed_show_footer: boolean
 }
 
 const DEFAULT_COLOR = '#5865F2'
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
+const SUMMARY_PRESETS = [0, 100, 150, 300] as const
 
 function emptyFormState(defaultChannelId = ''): RuleFormState {
   return {
@@ -64,6 +71,10 @@ function emptyFormState(defaultChannelId = ''): RuleFormState {
     max_items: '5',
     embed_title: '',
     embed_color: DEFAULT_COLOR,
+    embed_layout: 'cards',
+    embed_image_mode: 'thumbnail',
+    embed_summary_length: '150',
+    embed_show_footer: true,
   }
 }
 
@@ -79,7 +90,171 @@ function ruleToFormState(rule: RssFeedRule): RuleFormState {
     max_items: String(rule.max_items),
     embed_title: rule.embed_title,
     embed_color: rule.embed_color || DEFAULT_COLOR,
+    embed_layout: rule.embed_layout ?? 'cards',
+    embed_image_mode: rule.embed_image_mode ?? 'thumbnail',
+    embed_summary_length: String(rule.embed_summary_length ?? 150),
+    embed_show_footer: rule.embed_show_footer ?? true,
   }
+}
+
+function sliceSummary(text: string, maxLength: number): string {
+  const normalized = text.replace(/\s+/g, ' ').trim()
+  if (maxLength <= 0 || !normalized) return ''
+  if (normalized.length <= maxLength) return normalized
+  return `${normalized.slice(0, maxLength).trimEnd()}...`
+}
+
+type DiscordEmbedPreviewProps = {
+  items: RssFeedItem[]
+  header: string
+  accentColor: string
+  layout: EmbedLayout
+  imageMode: EmbedImageMode
+  summaryLength: number
+  showFooter: boolean
+  moreTitle: string
+}
+
+function DiscordEmbedPreview({
+  items,
+  header,
+  accentColor,
+  layout,
+  imageMode,
+  summaryLength,
+  showFooter,
+  moreTitle,
+}: DiscordEmbedPreviewProps) {
+  const renderImage = (imageUrl: string | null | undefined, alt: string, variant: 'thumb' | 'banner') => {
+    if (!imageUrl || imageMode === 'none') return null
+    return (
+      <img
+        src={imageUrl}
+        alt={alt}
+        className={variant === 'banner' ? 'rss-discord-banner' : 'rss-discord-thumb'}
+        onError={(e) => {
+          e.currentTarget.style.display = 'none'
+        }}
+      />
+    )
+  }
+
+  if (layout === 'compact_list') {
+    const firstImage = items.find((item) => item.image_url)?.image_url
+    return (
+      <div className="rss-discord-stage">
+        <article className="rss-discord-embed" style={{ borderLeftColor: accentColor }}>
+          <div className="rss-discord-embed-grid">
+            <div className="rss-discord-embed-main">
+              <div className="rss-discord-embed-title is-static">{header}</div>
+              <ul className="rss-discord-bullet-list">
+                {items.map((item, idx) => {
+                  const snippet = sliceSummary(item.summary, summaryLength)
+                  return (
+                    <li key={`${item.link}-${idx}`}>
+                      <a href={item.link} target="_blank" rel="noreferrer" className="rss-discord-inline-link">
+                        {item.title}
+                      </a>
+                      {showFooter && item.published && (
+                        <span className="rss-discord-inline-date"> ({item.published})</span>
+                      )}
+                      {snippet && <p className="rss-discord-inline-summary">{snippet}</p>}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+            {imageMode === 'thumbnail' && renderImage(firstImage, header, 'thumb')}
+          </div>
+          {imageMode === 'banner' && renderImage(firstImage, header, 'banner')}
+          {showFooter && <div className="rss-discord-footer">{header}</div>}
+        </article>
+      </div>
+    )
+  }
+
+  if (layout === 'headline') {
+    const headline = items[0]!
+    const rest = items.slice(1)
+    const headlineSummary = sliceSummary(headline.summary, summaryLength)
+    const listSummaryLimit = summaryLength > 0 ? Math.min(summaryLength, 100) : 0
+    return (
+      <div className="rss-discord-stage">
+        <article className="rss-discord-embed" style={{ borderLeftColor: accentColor }}>
+          <div className="rss-discord-embed-grid">
+            <div className="rss-discord-embed-main">
+              <div className="rss-discord-author">{header}</div>
+              <a href={headline.link} target="_blank" rel="noreferrer" className="rss-discord-embed-title">
+                <span>{headline.title}</span>
+                <ExternalLink aria-hidden="true" />
+              </a>
+              {headlineSummary && <p className="rss-discord-description">{headlineSummary}</p>}
+            </div>
+            {imageMode === 'thumbnail' && renderImage(headline.image_url, headline.title, 'thumb')}
+          </div>
+          {imageMode === 'banner' && renderImage(headline.image_url, headline.title, 'banner')}
+          {showFooter && (
+            <div className="rss-discord-footer">
+              {headline.published ? `${header} • ${headline.published}` : header}
+            </div>
+          )}
+        </article>
+
+        {rest.length > 0 && (
+          <article className="rss-discord-embed" style={{ borderLeftColor: accentColor }}>
+            <div className="rss-discord-embed-title is-static">{moreTitle}</div>
+            <ul className="rss-discord-bullet-list">
+              {rest.map((item, idx) => {
+                const snippet = sliceSummary(item.summary, listSummaryLimit)
+                return (
+                  <li key={`${item.link}-${idx}`}>
+                    <a href={item.link} target="_blank" rel="noreferrer" className="rss-discord-inline-link">
+                      {item.title}
+                    </a>
+                    {snippet && <p className="rss-discord-inline-summary">{snippet}</p>}
+                  </li>
+                )
+              })}
+            </ul>
+            {showFooter && <div className="rss-discord-footer">{header}</div>}
+          </article>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="rss-discord-stage">
+      {items.map((item, idx) => {
+        const summary = sliceSummary(item.summary, summaryLength)
+        return (
+          <article
+            key={`${item.link}-${idx}`}
+            className="rss-discord-embed"
+            style={{ borderLeftColor: accentColor }}
+          >
+            <div className="rss-discord-embed-grid">
+              <div className="rss-discord-embed-main">
+                {idx === 0 && <div className="rss-discord-author">{header}</div>}
+                <a href={item.link} target="_blank" rel="noreferrer" className="rss-discord-embed-title">
+                  <span>{item.title}</span>
+                  <ExternalLink aria-hidden="true" />
+                </a>
+                {summary && <p className="rss-discord-description">{summary}</p>}
+              </div>
+              {imageMode === 'thumbnail' && renderImage(item.image_url, item.title, 'thumb')}
+            </div>
+            {imageMode === 'banner' && renderImage(item.image_url, item.title, 'banner')}
+            {showFooter && (
+              <div className="rss-discord-footer">
+                {item.published ? `${header} • ${item.published}` : header}
+              </div>
+            )}
+          </article>
+        )
+      })}
+    </div>
+  )
 }
 
 function isValidHttpUrl(raw: string): boolean {
@@ -302,6 +477,11 @@ export function RssFeedsManager({
       setFormError(t('settings.rssFeeds.validation.colorInvalid'))
       return
     }
+    const summaryLength = Number(formState.embed_summary_length)
+    if (!Number.isInteger(summaryLength) || summaryLength < 0 || summaryLength > 500) {
+      setFormError(t('settings.rssFeeds.validation.summaryLengthInvalid'))
+      return
+    }
 
     const payload: RssFeedRuleInput = {
       name,
@@ -314,6 +494,10 @@ export function RssFeedsManager({
       max_items: maxItems,
       embed_title: formState.embed_title.trim(),
       embed_color: embedColor,
+      embed_layout: formState.embed_layout,
+      embed_image_mode: formState.embed_image_mode,
+      embed_summary_length: summaryLength,
+      embed_show_footer: formState.embed_show_footer,
     }
 
     saveMutation.mutate({ ruleId: editingRuleId, payload })
@@ -339,6 +523,19 @@ export function RssFeedsManager({
   const colorPickerValue = HEX_COLOR_RE.test(formState.embed_color.trim())
     ? formState.embed_color.trim()
     : DEFAULT_COLOR
+  const parsedPreviewSummaryLen = Number(formState.embed_summary_length)
+  const previewSummaryLen =
+    Number.isInteger(parsedPreviewSummaryLen) && parsedPreviewSummaryLen >= 0 && parsedPreviewSummaryLen <= 500
+      ? parsedPreviewSummaryLen
+      : 150
+  const previewHeader =
+    formState.embed_title.trim() || formState.name.trim() || t('settings.rssFeeds.preview.defaultHeader')
+
+  const layoutLabels: Record<EmbedLayout, string> = {
+    cards: t('settings.rssFeeds.fields.layoutCards'),
+    compact_list: t('settings.rssFeeds.fields.layoutCompactList'),
+    headline: t('settings.rssFeeds.fields.layoutHeadline'),
+  }
 
   return (
     <div className="rss-feeds-manager">
@@ -499,17 +696,96 @@ export function RssFeedsManager({
               />
             </div>
           </label>
+
+          <div className="field">
+            <span className="field-label">{t('settings.rssFeeds.fields.embedLayout')}</span>
+            <div className="rss-option-toggle" role="group">
+              {(['cards', 'compact_list', 'headline'] as const).map((layout) => (
+                <button
+                  key={layout}
+                  type="button"
+                  className={`rss-segment-btn ${formState.embed_layout === layout ? 'is-active' : ''}`}
+                  onClick={() => setFormState((prev) => ({ ...prev, embed_layout: layout }))}
+                >
+                  {layoutLabels[layout]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">{t('settings.rssFeeds.fields.embedImageMode')}</span>
+            <div className="rss-option-toggle" role="group">
+              {([
+                ['thumbnail', t('settings.rssFeeds.fields.imageThumbnail')],
+                ['banner', t('settings.rssFeeds.fields.imageBanner')],
+                ['none', t('settings.rssFeeds.fields.imageNone')],
+              ] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`rss-segment-btn ${formState.embed_image_mode === mode ? 'is-active' : ''}`}
+                  onClick={() => setFormState((prev) => ({ ...prev, embed_image_mode: mode }))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">{t('settings.rssFeeds.fields.embedSummaryLength')}</span>
+            <span className="field-hint">{t('settings.rssFeeds.fields.embedSummaryLengthHint')}</span>
+            <div className="rss-summary-control">
+              <div className="rss-preset-group" role="group">
+                {SUMMARY_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`rss-segment-btn ${Number(formState.embed_summary_length) === preset ? 'is-active' : ''}`}
+                    onClick={() =>
+                      setFormState((prev) => ({ ...prev, embed_summary_length: String(preset) }))
+                    }
+                  >
+                    {preset === 0 ? t('settings.rssFeeds.fields.embedSummaryHide') : preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min={0}
+                max={500}
+                aria-label={t('settings.rssFeeds.fields.embedSummaryLength')}
+                value={formState.embed_summary_length}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, embed_summary_length: e.target.value }))
+                }
+              />
+            </div>
+          </div>
         </div>
 
         <div className="rss-form-footer">
-          <label className="skill-checkbox">
-            <input
-              type="checkbox"
-              checked={formState.enabled}
-              onChange={(e) => setFormState((prev) => ({ ...prev, enabled: e.target.checked }))}
-            />
-            <span>{t('settings.rssFeeds.fields.enabledLabel')}</span>
-          </label>
+          <div className="rss-checkbox-group">
+            <label className="skill-checkbox">
+              <input
+                type="checkbox"
+                checked={formState.enabled}
+                onChange={(e) => setFormState((prev) => ({ ...prev, enabled: e.target.checked }))}
+              />
+              <span>{t('settings.rssFeeds.fields.enabledLabel')}</span>
+            </label>
+            <label className="skill-checkbox">
+              <input
+                type="checkbox"
+                checked={formState.embed_show_footer}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, embed_show_footer: e.target.checked }))
+                }
+              />
+              <span>{t('settings.rssFeeds.fields.embedShowFooterLabel')}</span>
+            </label>
+          </div>
 
           <div className="rss-form-actions">
             <button
@@ -571,7 +847,10 @@ export function RssFeedsManager({
         {previewItems !== null && (
           <div className="rss-preview-panel">
             <div className="rss-preview-header">
-              <strong>{t('settings.rssFeeds.preview.title', { count: previewItems.length })}</strong>
+              <div>
+                <strong>{t('settings.rssFeeds.preview.title', { count: previewItems.length })}</strong>
+                <p className="rss-preview-subtitle">{t('settings.rssFeeds.preview.subtitle')}</p>
+              </div>
               <button
                 type="button"
                 className="skill-icon-action"
@@ -584,30 +863,16 @@ export function RssFeedsManager({
             {previewItems.length === 0 ? (
               <p className="rss-preview-empty">{t('settings.rssFeeds.preview.empty')}</p>
             ) : (
-              <div className="rss-preview-list">
-                {previewItems.map((item, idx) => (
-                  <article key={`${item.link}-${idx}`} className="rss-preview-item">
-                    <div className="rss-preview-item-body">
-                      <a href={item.link} target="_blank" rel="noreferrer" className="rss-preview-link">
-                        <span>{item.title}</span>
-                        <ExternalLink aria-hidden="true" />
-                      </a>
-                      {item.published && <span className="rss-preview-date">{item.published}</span>}
-                      {item.summary && <p className="rss-preview-summary">{item.summary}</p>}
-                    </div>
-                    {item.image_url && (
-                      <img
-                        src={item.image_url}
-                        alt={item.title}
-                        className="rss-preview-thumb"
-                        onError={(e) => {
-                          e.currentTarget.style.display = 'none'
-                        }}
-                      />
-                    )}
-                  </article>
-                ))}
-              </div>
+              <DiscordEmbedPreview
+                items={previewItems}
+                header={previewHeader}
+                accentColor={colorPickerValue}
+                layout={formState.embed_layout}
+                imageMode={formState.embed_image_mode}
+                summaryLength={previewSummaryLen}
+                showFooter={formState.embed_show_footer}
+                moreTitle={t('settings.rssFeeds.preview.moreTitle', { header: previewHeader })}
+              />
             )}
           </div>
         )}
@@ -721,6 +986,9 @@ export function RssFeedsManager({
                       </span>
                       <span className="module-pill">
                         {t('settings.rssFeeds.list.maxItemsBadge', { count: rule.max_items })}
+                      </span>
+                      <span className="module-pill">
+                        {layoutLabels[rule.embed_layout ?? 'cards']}
                       </span>
                     </div>
 

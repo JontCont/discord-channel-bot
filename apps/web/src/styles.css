@@ -3301,6 +3301,36 @@ a {
   gap: 8px;
 }
 
+.rss-option-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rss-summary-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rss-preset-group {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 6px;
+}
+
+.rss-summary-control input[type='number'] {
+  width: 88px;
+}
+
+.rss-checkbox-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
 .rss-segment-btn {
   padding: 10px 12px;
   color: var(--muted);
@@ -3369,9 +3399,142 @@ a {
 
 .rss-preview-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.rss-preview-subtitle {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.rss-discord-stage {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #313338;
+  border-radius: 8px;
+  color: #dbdee1;
+}
+
+.rss-discord-embed {
+  max-width: 520px;
+  padding: 12px 14px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #2b2d31;
+  border-left: 4px solid #5865f2;
+  border-radius: 4px;
+}
+
+.rss-discord-embed-grid {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.rss-discord-embed-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rss-discord-author {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f2f3f5;
+}
+
+.rss-discord-embed-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #00a8fc;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.rss-discord-embed-title:hover {
+  text-decoration: underline;
+}
+
+.rss-discord-embed-title.is-static {
+  color: #f2f3f5;
+}
+
+.rss-discord-embed-title svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  opacity: 0.75;
+}
+
+.rss-discord-description {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #dbdee1;
+  word-break: break-word;
+}
+
+.rss-discord-bullet-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.rss-discord-inline-link {
+  color: #00a8fc;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.rss-discord-inline-link:hover {
+  text-decoration: underline;
+}
+
+.rss-discord-inline-date {
+  font-size: 12px;
+  color: #949ba4;
+}
+
+.rss-discord-inline-summary {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: #b5bac1;
+}
+
+.rss-discord-thumb {
+  width: 80px;
+  height: 80px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+
+.rss-discord-banner {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.rss-discord-footer {
+  font-size: 12px;
+  color: #949ba4;
 }
 
 .rss-preview-list {

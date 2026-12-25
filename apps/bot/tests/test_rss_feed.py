@@ -1,22 +1,28 @@
 import importlib.util
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfoNotFoundError
 
+import aiosqlite
 import discord
 
-from cogs.rss_scheduler import RssScheduler, build_embeds
+from cogs.rss_scheduler import MAX_TOTAL_EMBED_CHARS, RssScheduler, _embed_char_count, build_embeds
 from models.rss_feed import RssFeedItem, RssFeedRule
 from repository.rss_feed_db import RssFeedDB
 from service.rss_feed import (
+    SUMMARY_MAX_LENGTH,
     TAIPEI_TZ,
     RssFeedService,
     clean_html,
     filter_new,
+    format_published_date,
     get_taipei_tz,
     is_rule_due,
     parse_feed,
+    truncate_summary,
 )
 
 HAS_API_DEPENDENCIES = all(
@@ -97,9 +103,11 @@ class FeedParsingTests(unittest.TestCase):
 
         self.assertEqual(items[0].title, "First & Top Story")
         self.assertEqual(items[0].link, "https://example.com/news/1")
-        self.assertEqual(items[0].summary, "Hello world!\nSecond line & more.")
+        self.assertEqual(items[0].summary, "Hello world! Second line & more.")
+        self.assertEqual(items[0].published, "2026/12/25 08:00")
         self.assertEqual(items[0].image_url, "https://cdn.example.com/img1.png")
 
+        self.assertEqual(items[1].published, "2026/12/25 07:00")
         self.assertEqual(items[1].image_url, "https://cdn.example.com/cover.jpg")
         self.assertEqual(items[2].link, "https://example.com/news/3")
         self.assertEqual(items[2].summary, "Encoded body")
@@ -112,12 +120,54 @@ class FeedParsingTests(unittest.TestCase):
         self.assertEqual(items[0].title, "v2.0.0 Released")
         self.assertEqual(items[0].link, "https://example.com/releases/2")
         self.assertEqual(items[0].summary, "Major improvements.")
-        self.assertEqual(items[0].published, "2026-12-25T09:00:00+08:00")
+        self.assertEqual(items[0].published, "2026/12/25 09:00")
         self.assertEqual(items[0].image_url, "https://cdn.example.com/release.png")
 
         self.assertEqual(items[1].link, "https://example.com/releases/1")
         self.assertEqual(items[1].summary, "Fallback content")
+        self.assertEqual(items[1].published, "2026/12/24 20:00")
         self.assertEqual(items[1].image_url, "https://cdn.example.com/v19.jpg")
+
+    def test_truncate_summary_normalizes_whitespace_and_truncates_with_ellipsis(self):
+        self.assertEqual(truncate_summary("Line 1\n\n  Line   2\tLine 3"), "Line 1 Line 2 Line 3")
+        self.assertEqual(truncate_summary("Any text", max_length=0), "")
+        exact = "a" * SUMMARY_MAX_LENGTH
+        self.assertEqual(truncate_summary(exact), exact)
+
+        raw_with_space = ("word " * 30) + "extra words"
+        truncated = truncate_summary(raw_with_space, max_length=150)
+        self.assertTrue(truncated.endswith("..."))
+        self.assertFalse(truncated[:-3].endswith(" "))
+        self.assertLessEqual(len(truncated), 153)
+
+        long_article = "x" * 650
+        parsed_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+        <rss version="2.0"><channel><title>T</title><item>
+          <title>Long</title><link>https://example.com/long</link>
+          <description>{long_article}</description>
+        </item></channel></rss>"""
+        parsed_items = parse_feed(parsed_xml)
+        self.assertEqual(len(parsed_items[0].summary), 503)
+        self.assertTrue(parsed_items[0].summary.endswith("..."))
+
+    def test_format_published_date_converts_rfc2822_iso_and_naive_to_taipei(self):
+        self.assertEqual(
+            format_published_date("Fri, 25 Dec 2026 00:00:00 +0000"),
+            "2026/12/25 08:00",
+        )
+        self.assertEqual(
+            format_published_date("2026-12-25T00:00:00Z"),
+            "2026/12/25 08:00",
+        )
+        self.assertEqual(
+            format_published_date("2026-12-25T00:00:00"),
+            "2026/12/25 08:00",
+        )
+        self.assertEqual(
+            format_published_date("  not-a-date  "),
+            "not-a-date",
+        )
+        self.assertEqual(format_published_date("   "), "")
 
     def test_filter_new_deduplicates_posted_and_batch(self):
         items = [
@@ -247,6 +297,173 @@ class RssFeedRepositoryAndServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.service.get_posted_links(rule.id), set())
         self.assertFalse(await self.service.delete_rule(100, rule.id))
 
+    async def test_migrates_legacy_schema_without_losing_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db_path = Path(directory) / "legacy_rss.db"
+            async with aiosqlite.connect(db_path) as conn:
+                await conn.executescript(
+                    """
+                    CREATE TABLE rss_feed_rules (
+                        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                        guild_id         INTEGER NOT NULL,
+                        name             TEXT NOT NULL,
+                        feed_url         TEXT NOT NULL,
+                        channel_id       TEXT NOT NULL,
+                        enabled          INTEGER NOT NULL DEFAULT 1,
+                        schedule_type    TEXT NOT NULL DEFAULT 'daily',
+                        schedule_time    TEXT NOT NULL DEFAULT '08:00',
+                        interval_minutes INTEGER NOT NULL DEFAULT 60,
+                        max_items        INTEGER NOT NULL DEFAULT 5,
+                        embed_title      TEXT NOT NULL DEFAULT '',
+                        embed_color      TEXT NOT NULL DEFAULT '#5865F2',
+                        last_checked_at  TEXT DEFAULT NULL,
+                        last_posted_at   TEXT DEFAULT NULL,
+                        created_at       TEXT NOT NULL,
+                        updated_at       TEXT NOT NULL
+                    );
+                    INSERT INTO rss_feed_rules (
+                        guild_id, name, feed_url, channel_id, created_at, updated_at
+                    ) VALUES (
+                        100, 'Legacy Rule', 'https://example.com/rss', '555',
+                        '2026-12-24T00:00:00+08:00', '2026-12-24T00:00:00+08:00'
+                    );
+                    """
+                )
+                await conn.commit()
+
+            migrated_db = RssFeedDB(str(db_path))
+            await migrated_db.init()
+            try:
+                rules = await migrated_db.list_rules(100)
+                self.assertEqual(len(rules), 1)
+                self.assertEqual(rules[0].name, "Legacy Rule")
+                self.assertEqual(rules[0].embed_layout, "cards")
+                self.assertEqual(rules[0].embed_image_mode, "thumbnail")
+                self.assertEqual(rules[0].embed_summary_length, 150)
+                self.assertTrue(rules[0].embed_show_footer)
+            finally:
+                await migrated_db.close()
+
+    async def test_embed_customization_validation_and_layouts(self):
+        with self.assertRaises(ValueError):
+            await self.service.create_rule(
+                100,
+                {
+                    "name": "Bad Layout",
+                    "feed_url": "https://example.com/rss",
+                    "channel_id": "555",
+                    "embed_layout": "grid",
+                },
+            )
+        with self.assertRaises(ValueError):
+            await self.service.create_rule(
+                100,
+                {
+                    "name": "Bad Image",
+                    "feed_url": "https://example.com/rss",
+                    "channel_id": "555",
+                    "embed_image_mode": "avatar",
+                },
+            )
+        with self.assertRaises(ValueError):
+            await self.service.create_rule(
+                100,
+                {
+                    "name": "Bad Summary Length",
+                    "feed_url": "https://example.com/rss",
+                    "channel_id": "555",
+                    "embed_summary_length": 501,
+                },
+            )
+        with self.assertRaises(ValueError):
+            await self.service.create_rule(
+                100,
+                {
+                    "name": "Bad Footer Flag",
+                    "feed_url": "https://example.com/rss",
+                    "channel_id": "555",
+                    "embed_show_footer": "yes",
+                },
+            )
+
+        items = parse_feed(RSS2_FIXTURE)
+
+        # Banner image mode + hidden summary + hidden footer on cards layout
+        banner_rule = await self.service.create_rule(
+            100,
+            {
+                "name": "Banner Cards",
+                "feed_url": "https://example.com/rss",
+                "channel_id": "555",
+                "embed_layout": "cards",
+                "embed_image_mode": "banner",
+                "embed_summary_length": 0,
+                "embed_show_footer": False,
+            },
+        )
+        banner_embeds = build_embeds(banner_rule, items)
+        self.assertEqual(len(banner_embeds), 3)
+        self.assertIsNone(banner_embeds[0].description)
+        self.assertIsNone(banner_embeds[0].thumbnail.url)
+        self.assertEqual(banner_embeds[0].image.url, "https://cdn.example.com/img1.png")
+        self.assertIsNone(banner_embeds[0].footer.text)
+
+        # None image mode
+        none_img_rule = await self.service.update_rule(
+            100, banner_rule.id, {"embed_image_mode": "none", "embed_summary_length": 150}
+        )
+        assert none_img_rule is not None
+        none_img_embeds = build_embeds(none_img_rule, items)
+        self.assertIsNone(none_img_embeds[0].image.url)
+        self.assertIsNone(none_img_embeds[0].thumbnail.url)
+        self.assertEqual(none_img_embeds[0].description, "Hello world! Second line & more.")
+
+        # Compact list layout
+        list_rule = await self.service.create_rule(
+            100,
+            {
+                "name": "Compact Digest",
+                "feed_url": "https://example.com/rss",
+                "channel_id": "555",
+                "embed_title": "Daily Links",
+                "embed_layout": "compact_list",
+                "embed_image_mode": "thumbnail",
+                "embed_summary_length": 150,
+                "embed_show_footer": True,
+            },
+        )
+        list_embeds = build_embeds(list_rule, items)
+        self.assertEqual(len(list_embeds), 1)
+        self.assertEqual(list_embeds[0].title, "Daily Links")
+        self.assertIn("[First & Top Story](https://example.com/news/1)", list_embeds[0].description)
+        self.assertIn("Hello world! Second line & more.", list_embeds[0].description)
+        self.assertEqual(list_embeds[0].thumbnail.url, "https://cdn.example.com/img1.png")
+        self.assertEqual(list_embeds[0].footer.text, "Daily Links")
+
+        # Headline layout
+        headline_rule = await self.service.create_rule(
+            100,
+            {
+                "name": "Headline Feed",
+                "feed_url": "https://example.com/rss",
+                "channel_id": "555",
+                "embed_title": "Top Story",
+                "embed_layout": "headline",
+                "embed_image_mode": "banner",
+                "embed_summary_length": 150,
+                "embed_show_footer": False,
+            },
+        )
+        headline_embeds = build_embeds(headline_rule, items)
+        self.assertEqual(len(headline_embeds), 2)
+        self.assertEqual(headline_embeds[0].author.name, "Top Story")
+        self.assertEqual(headline_embeds[0].title, "First & Top Story")
+        self.assertEqual(headline_embeds[0].image.url, "https://cdn.example.com/img1.png")
+        self.assertIsNone(headline_embeds[0].footer.text)
+        self.assertEqual(headline_embeds[1].title, "Top Story — 更多資訊")
+        self.assertIn("[Media Enclosure Story](https://example.com/news/2)", headline_embeds[1].description)
+        self.assertIsNone(headline_embeds[1].footer.text)
+
     async def test_scheduler_embeds_channel_fallback_and_no_slash_commands(self):
         rule = await self.service.create_rule(
             100,
@@ -260,10 +477,61 @@ class RssFeedRepositoryAndServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         items = parse_feed(RSS2_FIXTURE)
         embeds = build_embeds(rule, items)
-        self.assertEqual(len(embeds), 2)
+        self.assertEqual(len(embeds), 3)
+
+        self.assertEqual(embeds[0].title, "First & Top Story")
+        self.assertEqual(embeds[0].url, "https://example.com/news/1")
+        self.assertEqual(embeds[0].description, "Hello world! Second line & more.")
         self.assertEqual(embeds[0].author.name, "Daily Digest")
         self.assertEqual(embeds[0].color.value, 0x10B981)
         self.assertEqual(embeds[0].thumbnail.url, "https://cdn.example.com/img1.png")
+        self.assertEqual(embeds[0].footer.text, "Daily Digest • 2026/12/25 08:00")
+
+        self.assertIsNone(embeds[1].author.name)
+        self.assertEqual(embeds[1].thumbnail.url, "https://cdn.example.com/cover.jpg")
+        self.assertEqual(embeds[1].footer.text, "Daily Digest • 2026/12/25 07:00")
+
+        self.assertIsNone(embeds[2].author.name)
+        self.assertEqual(embeds[2].thumbnail.url, "https://cdn.example.com/thumb.webp")
+        self.assertEqual(embeds[2].footer.text, "Daily Digest")
+
+        many_items = [
+            RssFeedItem(
+                title=f"Story {idx}",
+                link=f"https://example.com/story/{idx}",
+                summary="Summary " * 30,
+                published="2026/12/25 08:00",
+            )
+            for idx in range(12)
+        ]
+        capped_embeds = build_embeds(rule, many_items)
+        self.assertEqual(len(capped_embeds), 10)
+        self.assertTrue(all(embed.description.endswith("...") for embed in capped_embeds))
+        self.assertTrue(all(len(embed.description) <= 153 for embed in capped_embeds))
+
+        heavy_rule = RssFeedRule(
+            id=2,
+            guild_id=100,
+            name="A" * 80,
+            feed_url="https://example.com/rss",
+            channel_id="555",
+            embed_title="H" * 256,
+        )
+        heavy_items = [
+            RssFeedItem(
+                title=f"{idx}-" + ("T" * 250),
+                link=f"https://example.com/heavy/{idx}",
+                summary="S" * 200,
+                published="P" * 400,
+            )
+            for idx in range(10)
+        ]
+        budgeted_embeds = build_embeds(heavy_rule, heavy_items)
+        self.assertLess(len(budgeted_embeds), 10)
+        self.assertLessEqual(
+            sum(_embed_char_count(embed) for embed in budgeted_embeds),
+            MAX_TOTAL_EMBED_CHARS,
+        )
 
         fake_channel = Mock(spec=discord.TextChannel)
         fake_channel.send = AsyncMock()
@@ -397,6 +665,10 @@ class RssFeedsRouterTests(unittest.IsolatedAsyncioTestCase):
                 "max_items": 2,
                 "embed_title": "Eng News",
                 "embed_color": "#22C55E",
+                "embed_layout": "headline",
+                "embed_image_mode": "banner",
+                "embed_summary_length": 200,
+                "embed_show_footer": False,
             },
         )
         self.assertEqual(created.status_code, 201)
@@ -404,6 +676,10 @@ class RssFeedsRouterTests(unittest.IsolatedAsyncioTestCase):
         rule_id = rule["id"]
         self.assertEqual(rule["channel_id"], "555")
         self.assertEqual(rule["embed_color"], "#22C55E")
+        self.assertEqual(rule["embed_layout"], "headline")
+        self.assertEqual(rule["embed_image_mode"], "banner")
+        self.assertEqual(rule["embed_summary_length"], 200)
+        self.assertFalse(rule["embed_show_footer"])
 
         # List rules
         listed = await self.client.get("/api/guilds/100/rss-feeds", cookies=cookies)
@@ -414,11 +690,20 @@ class RssFeedsRouterTests(unittest.IsolatedAsyncioTestCase):
         updated = await self.client.put(
             f"/api/guilds/100/rss-feeds/{rule_id}",
             cookies=cookies,
-            json={"enabled": False, "interval_minutes": 120},
+            json={
+                "enabled": False,
+                "interval_minutes": 120,
+                "embed_layout": "compact_list",
+                "embed_summary_length": 0,
+                "embed_show_footer": True,
+            },
         )
         self.assertEqual(updated.status_code, 200)
         self.assertFalse(updated.json()["rule"]["enabled"])
         self.assertEqual(updated.json()["rule"]["interval_minutes"], 120)
+        self.assertEqual(updated.json()["rule"]["embed_layout"], "compact_list")
+        self.assertEqual(updated.json()["rule"]["embed_summary_length"], 0)
+        self.assertTrue(updated.json()["rule"]["embed_show_footer"])
 
         # Manual trigger (first time posts 2, second time posts 0, force=True posts 2)
         trig1 = await self.client.post(

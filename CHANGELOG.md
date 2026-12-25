@@ -6,6 +6,21 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 03
+
+新增可自訂 RSS Embed 排版模式與 Discord 風格即時預覽，並統一摘要截斷與台北時間格式
+
+### feature
+
+- 擴充 `RssFeedRule`（`apps/bot/models/rss_feed.py`、`apps/bot/repository/rss_feed_db.py`、`apps/bot/service/rss_feed.py`）新增 `embed_layout`（`cards` / `compact_list` / `headline`）、`embed_image_mode`（`thumbnail` / `banner` / `none`）、`embed_summary_length`（`0..500`）與 `embed_show_footer` 四項設定，並於 `RssFeedDB.init()` 透過 `PRAGMA table_info` 自動相容升級舊版 SQLite 資料表。
+- 更新 `apps/bot/service/rss_feed.py`：`parse_feed` 保留最多 500 字元乾淨摘要（供 Web 即時裁切預覽）並將 RFC 2822 / ISO 8601 時間統一轉為台北時區 `YYYY/MM/DD HH:MM`。
+- 更新 `apps/bot/cogs/rss_scheduler.py` 的 `build_embeds`，完整支援 `cards`（每篇一卡）、`compact_list`（精簡清單）與 `headline`（頭條＋清單）三種版型、三種圖片模式、動態摘要長度與頁尾開關，並遵守 Discord 10 張與 6000 字元總量上限。
+- 更新 Web 設定介面（`apps/web/src/api.ts`、`apps/web/src/mock-api.ts`、`apps/web/src/ui/RssFeedsManager.tsx`、`apps/web/src/styles.css`、`apps/web/src/i18n.ts`），加入 Embed 排版／圖片／摘要長度／頁尾控制項與 Discord 風格即時所見即所得（WYSIWYG）預覽卡片。
+
+### test
+
+- 更新 `apps/bot/tests/test_rss_feed.py`，補齊舊版 SQLite schema 自動遷移、四項自訂欄位驗證與 API CRUD、三種版型／三種圖片模式／摘要隱藏與頁尾開關、台北時區格式及 10 張 / 6000 字元上限測試。
+
 ## 2026-12-25 - 02
 
 修正 ServiceContainer 初始化與關閉時呼叫不存在的 SkillInviteRepository.init/close 方法導致 Bot 啟動崩潰的問題

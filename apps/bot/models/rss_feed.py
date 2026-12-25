@@ -39,6 +39,10 @@ class RssFeedRule:
     max_items: int = 5
     embed_title: str = ""
     embed_color: str = "#5865F2"
+    embed_layout: str = "cards"
+    embed_image_mode: str = "thumbnail"
+    embed_summary_length: int = 150
+    embed_show_footer: bool = True
     last_checked_at: str | None = None
     last_posted_at: str | None = None
     created_at: str = ""
