@@ -50,6 +50,7 @@ COGS = [
     "cogs.slash.party",
     "cogs.slash.leveling",
     "cogs.slash.help",
+    "cogs.slash.ithome_news",
 ]
 
 

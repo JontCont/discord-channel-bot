@@ -2,7 +2,7 @@
 
 **繁體中文** · [English](README.en.md)
 
-一個功能豐富的 Discord 機器人，使用 [discord.py](https://github.com/Rapptz/discord.py) 建立，採用 Cogs 模組化架構。支援自動語音頻道、私人包廂、湯技角色系統、活躍值等級系統等實用功能，讓你的伺服器管理更輕鬆！
+一個功能豐富的 Discord 機器人，使用 [discord.py](https://github.com/Rapptz/discord.py) 建立，採用 Cogs 模組化架構。支援自動語音頻道、私人包廂、湯技角色系統、活躍值等級系統、iThome 新聞推播等實用功能，讓你的伺服器管理更輕鬆！
 
 > **Python 3.10+** · **discord.py ≥ 2.7.1** · **React/Vite 設定後台** · **Nx + pnpm** · **支援 Docker 部署**
 
@@ -199,6 +199,9 @@ discord-channel-bot/
 | `DYNAMIC_VOICE_CREATE_ENABLED` | — | `true` | 是否允許建立動態語音房（`true` / `false`） |
 | `DYNAMIC_VOICE_DELETE_ENABLED` | — | `true` | 是否允許刪除動態語音房（`true` / `false`） |
 | `LEVELING_DB_PATH` | — | `data/leveling.db` | 等級系統 SQLite 路徑 |
+| `ITHOME_NEWS_CHANNEL_ID` | — | — | iThome 新聞推播頻道 ID（留空停用定時推播） |
+| `ITHOME_NEWS_HOUR` | — | `8` | iThome 新聞每日推播時間（台北時間，0-23） |
+| `ITHOME_NEWS_DB_PATH` | — | `data/news.db` | iThome 新聞去重紀錄 SQLite 路徑 |
 
 > 其他頻道名稱、人數上限與經驗值參數皆有語系預設值，亦可透過 Web 設定後台動態調整；完整變數列表請見 [`.env.example`](.env.example)。
 
@@ -276,6 +279,14 @@ discord-channel-bot/
 | `/leaderboard` | — | 查看伺服器活躍值排行榜 TOP 10 |
 | `/level-preview` | 管理角色 | 預覽升級公告、等級卡與排行榜的顯示效果 |
 | `/level-init` | 管理角色 | 為伺服器所有現有成員初始化等級資料並分配 LV1 身分組 |
+
+### iThome 新聞推播（slash/ithome_news.py）
+
+| 指令 | 權限需求 | 說明 |
+|---|---|---|
+| `/ithome-news [force]` | 管理訊息 | 立即抓取 iThome 新聞並發送（force 忽略去重） |
+
+每日於 `ITHOME_NEWS_HOUR`（預設台北時間 08:00）抓取 iThome RSS，頭條 Embed + 前 5 則列表發送至 `ITHOME_NEWS_CHANNEL_ID` 頻道，已發過的新聞不重複推播。
 
 > 💡 **提示：** 機器人會在 `#湯技` 頻道自動維護互動面板，每次啟動及湯技變更時自動刷新。
 

@@ -6,6 +6,24 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 00
+
+整合 iThome 新聞推播至 Bot，取代已失效的舊 Webhook 排程專案
+
+### feature
+
+- 新增 iThome 新聞 cog（`apps/bot/cogs/slash/ithome_news.py`）：每日於 `ITHOME_NEWS_HOUR`（預設台北時間 08:00）抓取 iThome RSS，頭條 Embed + 前 5 則列表由 Bot 本人發送至 `ITHOME_NEWS_CHANNEL_ID` 頻道，未設定頻道時停用定時推播並記錄 log。
+- 新增 `/ithome-news` 手動觸發指令（需管理訊息權限，`force` 可忽略去重）。
+- 新增 RSS 解析 service（`apps/bot/service/ithome_news.py`，標準函式庫 xml 解析、不新增依賴）與去重 repository（`apps/bot/repository/news_db.py`，aiosqlite 記錄已發連結）。
+
+### test
+
+- 新增 `apps/bot/tests/test_ithome_news.py`：RSS 解析、去重過濾與已發紀錄持久化測試（fixture，不打真網路），3 項測試通過；另實抓 iThome RSS 驗證解析與 Embed 組裝。
+
+### docs
+
+- 更新 `README.md` 與 `.env.example` 的 iThome 新聞設定與指令說明。
+
 ## 2026-11-19 - 01
 
 新增現代化產品功能介紹首頁、CSS 動態視覺動畫與首頁架構文件
