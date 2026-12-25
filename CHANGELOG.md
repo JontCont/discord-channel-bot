@@ -6,6 +6,14 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 06
+
+修正 Nginx 靜態快取 Bot 上游 IP 導致重啟 Bot 容器後 `/api/` 出現 502 Bad Gateway 的問題
+
+### bug
+
+- 更新 `apps/web/nginx.conf`：加入 Docker 內建 DNS `resolver 127.0.0.11 valid=10s ipv6=off;`，並將 `location /api/` 改為變數式 `set $bot_upstream http://bot:8000; proxy_pass $bot_upstream;`，使 Nginx 每 10 秒動態解析 `bot` 容器 IP，避免在 `bot` 容器重建或重啟後持續代理到舊 IP 而觸發 502 錯誤。
+
 ## 2026-12-25 - 05
 
 新增獨立的「開房間入口頻道」Web 下拉設定、湯技面板頻道下拉選單與移除 `/party` 斜線指令（統一由 UI 按鈕操作）
