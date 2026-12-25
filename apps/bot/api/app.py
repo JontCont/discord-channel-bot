@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import secrets
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 DISCORD_API_URL = "https://discord.com/api/v10"
 DISCORD_AUTHORIZE_URL = "https://discord.com/oauth2/authorize"
+GUILDS_CACHE_TTL_SECONDS = 60.0
 SESSION_COOKIE = "discord_bot_session"
 STATE_COOKIE = "discord_oauth_state"
 ADMINISTRATOR = 1 << 3
@@ -233,13 +235,18 @@ def create_api(
     session_store: SessionStore | None = None,
     state_store: StateStore | None = None,
     rss_feed_service: RssFeedService | None = None,
+    guilds_cache_ttl: float = GUILDS_CACHE_TTL_SECONDS,
+    clock: Callable[[], float] | None = None,
 ) -> FastAPI:
     api_config = config or ApiConfig.from_env()
     sessions = session_store or InMemorySessionStore()
     states = state_store or OneTimeStateStore()
+    now_clock = clock or getattr(sessions, "_clock", None) or time.monotonic
     owns_http_client = http_client is None
     discord_http = http_client or httpx.AsyncClient(timeout=10.0)
     discord = DiscordClient(discord_http, api_config)
+    guilds_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+    guilds_locks: dict[str, asyncio.Lock] = {}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -254,32 +261,108 @@ def create_api(
     app.state.session_store = sessions
     app.state.state_store = states
     app.state.discord_client = discord
+    app.state.guilds_cache = guilds_cache
+    app.state.guilds_locks = guilds_locks
+
+    def _evict_session_guilds_cache(session_id: str) -> None:
+        guilds_cache.pop(session_id, None)
+        lock = guilds_locks.get(session_id)
+        if lock is not None and not lock.locked():
+            guilds_locks.pop(session_id, None)
+
+    def _prune_inactive_guild_caches() -> None:
+        for sid in list(guilds_cache):
+            if sessions.get(sid) is None:
+                _evict_session_guilds_cache(sid)
+        for sid in list(guilds_locks):
+            if sid not in guilds_cache and sessions.get(sid) is None:
+                _evict_session_guilds_cache(sid)
 
     def require_session(request: Request) -> AuthenticatedSession:
         session_id = request.cookies.get(SESSION_COOKIE)
         session = sessions.get(session_id) if session_id else None
         if session is None:
+            if session_id:
+                _evict_session_guilds_cache(session_id)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required",
             )
         return AuthenticatedSession(session_id=session_id, session=session)
 
-    async def current_guilds(auth: AuthenticatedSession) -> list[dict[str, Any]]:
+    async def _fetch_guilds_with_rate_limit(
+        access_token: str, *, allow_retry: bool
+    ) -> list[dict[str, Any]]:
         try:
-            return await discord.get_guilds(auth.session.access_token)
+            return await discord.get_guilds(access_token)
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
-                sessions.delete(auth.session_id)
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Discord authorization expired",
-                ) from None
-            logger.warning("Discord guild request failed with status %s", exc.response.status_code)
-            raise _discord_unavailable() from None
-        except (httpx.HTTPError, KeyError, TypeError, ValueError):
-            logger.warning("Discord guild request failed", exc_info=True)
-            raise _discord_unavailable() from None
+            if (
+                not allow_retry
+                or exc.response.status_code != status.HTTP_429_TOO_MANY_REQUESTS
+            ):
+                raise
+            retry_after_raw = exc.response.headers.get("Retry-After")
+            try:
+                retry_after = (
+                    float(retry_after_raw) if retry_after_raw is not None else None
+                )
+            except (TypeError, ValueError):
+                retry_after = None
+            if retry_after is not None and 0 <= retry_after <= 3.0:
+                logger.warning(
+                    "Discord rate-limited /users/@me/guilds (429); retrying after %.2fs",
+                    retry_after,
+                )
+                await asyncio.sleep(retry_after)
+                return await discord.get_guilds(access_token)
+            raise
+
+    async def current_guilds(auth: AuthenticatedSession) -> list[dict[str, Any]]:
+        cached = guilds_cache.get(auth.session_id)
+        if cached is not None and (now_clock() - cached[0]) < guilds_cache_ttl:
+            return list(cached[1])
+
+        lock = guilds_locks.setdefault(auth.session_id, asyncio.Lock())
+        async with lock:
+            cached = guilds_cache.get(auth.session_id)
+            if cached is not None and (now_clock() - cached[0]) < guilds_cache_ttl:
+                return list(cached[1])
+
+            try:
+                fetched = await _fetch_guilds_with_rate_limit(
+                    auth.session.access_token, allow_retry=cached is None
+                )
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (
+                    status.HTTP_401_UNAUTHORIZED,
+                    status.HTTP_403_FORBIDDEN,
+                ):
+                    sessions.delete(auth.session_id)
+                    guilds_cache.pop(auth.session_id, None)
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail="Discord authorization expired",
+                    ) from None
+                if (
+                    exc.response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+                    and cached is not None
+                ):
+                    logger.warning(
+                        "Discord rate-limited /users/@me/guilds (429); serving stale cache"
+                    )
+                    return list(cached[1])
+                logger.warning(
+                    "Discord guild request failed with status %s",
+                    exc.response.status_code,
+                )
+                raise _discord_unavailable() from None
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                logger.warning("Discord guild request failed", exc_info=True)
+                raise _discord_unavailable() from None
+
+            guilds_cache[auth.session_id] = (now_clock(), list(fetched))
+            _prune_inactive_guild_caches()
+            return fetched
 
     async def require_guild(
         guild_id: int, auth: AuthenticatedSession
@@ -377,6 +460,7 @@ def create_api(
         session_id = request.cookies.get(SESSION_COOKIE)
         if session_id:
             sessions.delete(session_id)
+            _evict_session_guilds_cache(session_id)
         response.delete_cookie(
             SESSION_COOKIE,
             path="/",

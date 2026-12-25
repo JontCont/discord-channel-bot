@@ -410,7 +410,116 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             for request in self.discord_requests
             if request.url.path == "/api/v10/users/@me/guilds"
         ]
-        self.assertEqual(len(guild_checks), 2)
+        self.assertEqual(len(guild_checks), 1)
+
+    async def test_concurrent_requests_single_flight_and_ttl_cache_with_429_stale_fallback(self):
+        import asyncio
+        from unittest.mock import patch
+
+        from api.app import InMemorySessionStore
+
+        fake_now = [100.0]
+        guilds_calls = [0]
+        return_429 = [False]
+        retry_after_header: list[str | None] = [None]
+
+        orig_sleep = asyncio.sleep
+
+        async def discord_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/api/v10/users/@me/guilds":
+                guilds_calls[0] += 1
+                await orig_sleep(0.02)
+                if return_429[0]:
+                    headers = (
+                        {"Retry-After": retry_after_header[0]}
+                        if retry_after_header[0] is not None
+                        else {}
+                    )
+                    return httpx.Response(429, headers=headers)
+                return httpx.Response(200, json=self.discord_guilds)
+            return httpx.Response(404)
+
+        mock_rss = Mock()
+        mock_rss.list_rules = AsyncMock(return_value=[])
+        discord_http = httpx.AsyncClient(
+            transport=httpx.MockTransport(discord_handler)
+        )
+        sessions = InMemorySessionStore(clock=lambda: fake_now[0])
+        app = create_api(
+            self.settings_service,
+            self.bot,
+            config=ApiConfig(
+                client_id="client-id",
+                client_secret="client-secret",
+                redirect_uri="https://example.test/api/auth/callback",
+                web_base_url="https://example.test/app",
+                session_cookie_secure=True,
+            ),
+            http_client=discord_http,
+            session_store=sessions,
+            rss_feed_service=mock_rss,
+            guilds_cache_ttl=60.0,
+            clock=lambda: fake_now[0],
+        )
+        client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://example.test",
+            follow_redirects=False,
+        )
+        try:
+            sid = sessions.create(
+                {"id": "42", "username": "tester", "global_name": None},
+                "secret-access-token",
+                3600,
+            )
+            client.cookies.set(SESSION_COOKIE, sid)
+
+            # 1. Five parallel requests share a single Discord /users/@me/guilds request
+            responses = await asyncio.gather(
+                client.get("/api/guilds"),
+                client.get("/api/guilds/100/settings"),
+                client.get("/api/guilds/100/channels"),
+                client.get("/api/guilds/100/skills"),
+                client.get("/api/guilds/100/rss-feeds"),
+            )
+            for res in responses:
+                self.assertEqual(res.status_code, 200)
+            self.assertEqual(guilds_calls[0], 1)
+
+            # 2. After TTL expires, re-fetch hits 429 -> falls back to stale cache (no 502!)
+            fake_now[0] += 61.0
+            return_429[0] = True
+            with self.assertLogs("api.app", level="WARNING"):
+                stale_res = await client.get("/api/guilds/100/settings")
+            self.assertEqual(stale_res.status_code, 200)
+            self.assertEqual(guilds_calls[0], 2)
+
+            # 3. Logout evicts cache & lock
+            logout_res = await client.post("/api/auth/logout")
+            self.assertEqual(logout_res.status_code, 204)
+            self.assertNotIn(sid, app.state.guilds_cache)
+            self.assertNotIn(sid, app.state.guilds_locks)
+
+            # 4. New session with no cache hits 429 + Retry-After <= 3.0 -> retries once and succeeds
+            sid2 = sessions.create(
+                {"id": "42", "username": "tester", "global_name": None},
+                "secret-access-token-2",
+                3600,
+            )
+            client.cookies.set(SESSION_COOKIE, sid2)
+            retry_after_header[0] = "0.01"
+
+            async def fast_retry_then_succeed(_delay):
+                return_429[0] = False
+                await orig_sleep(0)
+
+            with patch("api.app.asyncio.sleep", side_effect=fast_retry_then_succeed):
+                retried_res = await client.get("/api/guilds")
+            self.assertEqual(retried_res.status_code, 200)
+            self.assertEqual(guilds_calls[0], 4)
+        finally:
+            await client.aclose()
+            await discord_http.aclose()
 
     async def test_categories_returns_guild_categories(self):
         self.authenticate()
