@@ -6,6 +6,24 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 04
+
+新增「🎯 選擇你的湯技」面板自動防抖刷新機制，涵蓋 Discord 分類／身分組／面板刪除事件、`/skill setup` 與設定 API 解耦觸發
+
+### feature
+
+- 更新 `apps/bot/service/panel_service.py`：抽出 `find_panel_message` 並支援依 `message_id` 追蹤面板訊息，供 `upsert_panel` 與空面板狀態共用。
+- 更新 `apps/bot/service/skill_service.py` 與 `apps/bot/cogs/slash/skill_commands.py`：
+  - 新增 per-guild 防抖刷新排程 `_schedule_panel_refresh(guild, delay=2.0)`、`cog_unload()` 取消待執行任務，以及 `_panel_message_ids` 追蹤最新面板訊息 ID。
+  - 監聽 `on_guild_channel_create` / `delete` / `update`（相關湯技分類與面板頻道）與 `on_guild_role_create` / `delete` / `update`（湯技身分組異動），以及 `on_raw_message_delete`（面板訊息被刪除時自動清除追蹤 ID 並排程補發）。
+  - `/skill setup` 完成後呼叫 `_refresh_panel`；當直接加入清單為空或停用湯技系統且已有面板訊息時，改為優雅更新既有面板並清空按鈕而非殘留舊按鈕。
+- 更新 `apps/bot/api/app.py`（`PUT /api/guilds/{guild_id}/settings`）：納入 `skill_prefix` 與 `skills_enabled` 作為湯技面板刷新條件，並將 `skill_cog` 與 `party_cog` 的刷新檢查解耦，避免其中一方未載入或未異動時互相影響。
+
+### test
+
+- 新增 `apps/bot/tests/test_skill_panel_refresh.py`，驗證防抖排程與 `cog_unload` 取消、分類／身分組異動與 `on_raw_message_delete` 事件觸發、空清單既有面板更新與 `/skill setup` 刷新。
+- 更新 `apps/bot/tests/test_api.py`，驗證 `skill_prefix` 與 `skills_enabled` 變更可獨立於 `party_cog` 刷新湯技面板。
+
 ## 2026-12-25 - 03
 
 新增可自訂 RSS Embed 排版模式與 Discord 風格即時預覽，並統一摘要截斷與台北時間格式

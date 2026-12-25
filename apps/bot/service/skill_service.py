@@ -83,6 +83,16 @@ class SkillService:
         settings: GuildSettings | None = None,
     ) -> discord.Embed:
         settings = settings or GuildSettings()
+        if not getattr(settings, "skills_enabled", True):
+            embed = discord.Embed(
+                title=settings.skill_panel_title,
+                description="🚫 此伺服器目前未啟用湯技系統。",
+                color=discord.Color.light_grey(),
+            )
+            if settings.skill_panel_footer:
+                embed.set_footer(text=settings.skill_panel_footer)
+            return embed
+
         lines = []
         for name, emoji in skills:
             role = self.find_role(guild, name, skill_prefix, emoji)
@@ -91,9 +101,10 @@ class SkillService:
             join_hint = "（按鈕可直接加入）" if name in direct_join_skills else "（需邀請碼）"
             lines.append(f"{prefix}**{name}** — {count} 位成員 {join_hint}")
 
+        body = "\n".join(lines) if lines else "（目前尚無可透過按鈕直接加入的湯技）"
         embed = discord.Embed(
             title=settings.skill_panel_title,
-            description=settings.skill_panel_description + "\n\n" + "\n".join(lines),
+            description=settings.skill_panel_description + "\n\n" + body,
             color=discord.Color.blue(),
         )
         if settings.skill_panel_footer:
