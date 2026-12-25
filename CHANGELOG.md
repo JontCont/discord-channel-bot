@@ -6,6 +6,18 @@
 再依 `feature`、`bug`、`chore`、`docs`、
 `refactor`、`test` 分類。分類使用 `### 分類`，只保留有內容的分類。
 
+## 2026-12-25 - 02
+
+修正 ServiceContainer 初始化與關閉時呼叫不存在的 SkillInviteRepository.init/close 方法導致 Bot 啟動崩潰的問題
+
+### bug
+
+- 移除 `apps/bot/core/container.py` 中 `ServiceContainer.init()` 與 `ServiceContainer.close()` 對 `SkillInviteRepository.init()` / `close()` 的無效非同步呼叫（該 JSON Repository 已於 `__init__` 同步載入且無連線需關閉），解決容器啟動時拋出 `AttributeError` 並反覆崩潰重啟的問題。
+
+### test
+
+- 新增 `apps/bot/tests/test_container.py` 驗證 `ServiceContainer.create()`、`init()` 與 `close()` 完整生命週期。
+
 ## 2026-12-25 - 01
 
 修正 Web 驗證版面在使用者資料尚未就緒時讀取 global_name 造成崩潰的問題

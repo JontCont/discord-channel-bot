@@ -77,7 +77,6 @@ class ServiceContainer:
         await self.guild_settings_db.init()
         await self.leveling_db.init()
         await self.introduction_db.init()
-        await self.skill_invite_repo.init()
         await self.rss_feed_db.init()
 
     async def close(self) -> None:
@@ -85,5 +84,4 @@ class ServiceContainer:
         await self.guild_settings_db.close()
         await self.leveling_db.close()
         await self.introduction_db.close()
-        await self.skill_invite_repo.close()
         await self.rss_feed_db.close()
