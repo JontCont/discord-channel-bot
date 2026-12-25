@@ -1,11 +1,16 @@
+import asyncio
+import logging
+
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 from models.guild_settings import GuildSettings
 from repository.skill_invite_repository import SkillInviteRepository
-from service.panel_service import upsert_panel
+from service.panel_service import find_panel_message, upsert_panel
 from service.skill_service import SkillService
+
+logger = logging.getLogger(__name__)
 
 
 class SkillToggleButton(discord.ui.Button):
@@ -105,7 +110,15 @@ class SkillCommands(commands.GroupCog, name="skill"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.skill_service = SkillService(SkillInviteRepository())
+        self._refresh_tasks: dict[int, asyncio.Task] = {}
+        self._panel_message_ids: dict[int, int] = {}
         super().__init__()
+
+    async def cog_unload(self):
+        for task in list(self._refresh_tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._refresh_tasks.clear()
 
     def _get_skills(
         self, guild: discord.Guild, settings: GuildSettings
@@ -147,36 +160,217 @@ class SkillCommands(commands.GroupCog, name="skill"):
 
     async def _refresh_panel(
         self, guild: discord.Guild, settings: GuildSettings | None = None
-    ):
+    ) -> discord.Message | None:
         """Update or create the skill panel in #湯技 channel."""
+        pending = self._refresh_tasks.get(guild.id)
+        if (
+            pending is not None
+            and not pending.done()
+            and pending is not asyncio.current_task()
+        ):
+            pending.cancel()
+            self._refresh_tasks.pop(guild.id, None)
+
         settings = settings or await self.bot.guild_settings_service.get(guild.id)
         channel = discord.utils.get(
             guild.text_channels, name=settings.skill_panel_channel
         )
         if not channel:
-            return
+            return None
 
-        skills = self._get_panel_skills(guild, settings)
-        if not skills:
-            return
+        tracked_id = self._panel_message_ids.get(guild.id)
+        skills_enabled = getattr(settings, "skills_enabled", True)
+        skills = self._get_panel_skills(guild, settings) if skills_enabled else []
+        if not skills_enabled or not skills:
+            existing = await find_panel_message(
+                self.bot,
+                channel,
+                embed_title=settings.skill_panel_title,
+                previous_titles=("🎯 選擇你的湯技",),
+                component_prefix="skill_toggle:",
+                message_id=tracked_id,
+            )
+            if existing is None:
+                return None
+            embed = self._build_panel_embed([], guild, settings)
+            view = SkillPanelView(self.bot, self.skill_service, [])
+            await existing.edit(embed=embed, view=view)
+            self._panel_message_ids[guild.id] = existing.id
+            return existing
 
         embed = self._build_panel_embed(skills, guild, settings)
         view = SkillPanelView(self.bot, self.skill_service, skills)
         self.bot.add_view(view)
 
-        await upsert_panel(
-            self.bot, channel, embed, view, component_prefix="skill_toggle:",
+        message = await upsert_panel(
+            self.bot,
+            channel,
+            embed,
+            view,
+            previous_titles=("🎯 選擇你的湯技",),
+            component_prefix="skill_toggle:",
+            message_id=tracked_id,
         )
+        self._panel_message_ids[guild.id] = message.id
+        return message
+
+    def _schedule_panel_refresh(
+        self, guild: discord.Guild, delay: float = 2.0
+    ) -> asyncio.Task:
+        """Debounce per-guild skill panel refreshes."""
+        existing = self._refresh_tasks.get(guild.id)
+        if existing is not None and not existing.done():
+            existing.cancel()
+
+        async def _run() -> None:
+            try:
+                if delay > 0:
+                    await asyncio.sleep(delay)
+                settings = await self.bot.guild_settings_service.get(guild.id)
+                await self._refresh_panel(guild, settings)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "Failed to auto-refresh skill panel for guild %s", guild.id
+                )
+            finally:
+                if self._refresh_tasks.get(guild.id) is asyncio.current_task():
+                    self._refresh_tasks.pop(guild.id, None)
+
+        task = asyncio.create_task(_run())
+        self._refresh_tasks[guild.id] = task
+        return task
+
+    @staticmethod
+    def _is_relevant_channel_name(
+        channel: discord.abc.GuildChannel, settings: GuildSettings
+    ) -> bool:
+        if isinstance(channel, discord.CategoryChannel):
+            return channel.name.startswith(settings.skill_prefix)
+        if isinstance(channel, discord.TextChannel):
+            return channel.name == settings.skill_panel_channel
+        return False
+
+    def _is_skill_role_name(
+        self, role_name: str, guild: discord.Guild, settings: GuildSettings
+    ) -> bool:
+        normalized = role_name.strip()
+        if not normalized:
+            return False
+        if normalized.startswith(settings.skill_prefix):
+            return True
+        known_names = {
+            name.casefold() for name in settings.skill_panel_direct_join_skills
+        }
+        for skill_name, emoji in self._get_skills(guild, settings):
+            known_names.add(skill_name.casefold())
+            if emoji:
+                known_names.add(f"{skill_name} {emoji}".casefold())
+        return normalized.casefold() in known_names
 
     @commands.Cog.listener()
     async def on_ready(self):
         """Auto-post/update skill panel in #湯技 on startup."""
         for guild in self.bot.guilds:
             settings = await self.bot.guild_settings_service.get(guild.id)
-            skills = self._get_panel_skills(guild, settings)
-            if skills:
-                self.bot.add_view(SkillPanelView(self.bot, self.skill_service, skills))
+            if getattr(settings, "skills_enabled", True):
+                skills = self._get_panel_skills(guild, settings)
+                if skills:
+                    self.bot.add_view(
+                        SkillPanelView(self.bot, self.skill_service, skills)
+                    )
             await self._refresh_panel(guild, settings)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_create(self, channel: discord.abc.GuildChannel):
+        guild = getattr(channel, "guild", None)
+        if guild is None:
+            return
+        settings = await self.bot.guild_settings_service.get(guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        if self._is_relevant_channel_name(channel, settings):
+            self._schedule_panel_refresh(guild)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        guild = getattr(channel, "guild", None)
+        if guild is None:
+            return
+        settings = await self.bot.guild_settings_service.get(guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        if self._is_relevant_channel_name(channel, settings):
+            self._schedule_panel_refresh(guild)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_update(
+        self,
+        before: discord.abc.GuildChannel,
+        after: discord.abc.GuildChannel,
+    ):
+        guild = getattr(after, "guild", None) or getattr(before, "guild", None)
+        if guild is None or before.name == after.name:
+            return
+        settings = await self.bot.guild_settings_service.get(guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        if self._is_relevant_channel_name(before, settings) or self._is_relevant_channel_name(
+            after, settings
+        ):
+            self._schedule_panel_refresh(guild)
+
+    @commands.Cog.listener()
+    async def on_guild_role_create(self, role: discord.Role):
+        settings = await self.bot.guild_settings_service.get(role.guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        if self._is_skill_role_name(role.name, role.guild, settings):
+            self._schedule_panel_refresh(role.guild)
+
+    @commands.Cog.listener()
+    async def on_guild_role_delete(self, role: discord.Role):
+        settings = await self.bot.guild_settings_service.get(role.guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        if self._is_skill_role_name(role.name, role.guild, settings):
+            self._schedule_panel_refresh(role.guild)
+
+    @commands.Cog.listener()
+    async def on_guild_role_update(
+        self, before: discord.Role, after: discord.Role
+    ):
+        if before.name == after.name:
+            return
+        settings = await self.bot.guild_settings_service.get(after.guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        if self._is_skill_role_name(
+            before.name, after.guild, settings
+        ) or self._is_skill_role_name(after.name, after.guild, settings):
+            self._schedule_panel_refresh(after.guild)
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        if payload.guild_id is None:
+            return
+        guild = self.bot.get_guild(payload.guild_id)
+        if guild is None:
+            return
+        settings = await self.bot.guild_settings_service.get(guild.id)
+        if not getattr(settings, "skills_enabled", True):
+            return
+        channel = discord.utils.get(
+            guild.text_channels, name=settings.skill_panel_channel
+        )
+        if channel is None or payload.channel_id != channel.id:
+            return
+        tracked_id = self._panel_message_ids.get(guild.id)
+        if tracked_id is not None and payload.message_id != tracked_id:
+            return
+        self._panel_message_ids.pop(guild.id, None)
+        self._schedule_panel_refresh(guild)
 
     # ── helpers ──────────────────────────────────────────────
 
@@ -590,6 +784,7 @@ class SkillCommands(commands.GroupCog, name="skill"):
             )
         else:
             await interaction.followup.send("✅ 所有湯技的頻道都已齊全，無需補建。")
+        await self._refresh_panel(guild, settings)
 
     # ── /skill panel ─────────────────────────────────────────
 

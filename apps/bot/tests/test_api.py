@@ -26,6 +26,9 @@ class FakeSettings:
     auto_voice_limit: int = 8
     skill_panel_channel: str = "skills"
     skill_panel_title: str = "Skills"
+    party_panel_title: str = "Lobby"
+    skill_prefix: str = "湯技："
+    skills_enabled: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -37,10 +40,12 @@ class FakeSettings:
             "private_suffix": "Room",
             "private_limit": 5,
             "password_channel": "passwords",
-            "skill_prefix": "!",
+            "skills_enabled": self.skills_enabled,
+            "skill_prefix": self.skill_prefix,
             "skill_panel_channel": self.skill_panel_channel,
             "skill_panel_title": self.skill_panel_title,
             "skill_panel_direct_join_skills": ["Music"],
+            "party_panel_title": self.party_panel_title,
             "xp_per_message_min": 1,
             "xp_per_message_max": 3,
             "xp_message_cooldown": 10,
@@ -63,7 +68,13 @@ class FakeSettingsService:
     async def update(
         self, guild_id: int, changes: dict[str, Any]
     ) -> FakeSettings:
-        unknown = set(changes) - {"auto_voice_limit", "skill_panel_title"}
+        unknown = set(changes) - {
+            "auto_voice_limit",
+            "skill_panel_title",
+            "party_panel_title",
+            "skill_prefix",
+            "skills_enabled",
+        }
         if unknown:
             raise ValueError(f"unknown setting keys: {', '.join(sorted(unknown))}")
         settings = await self.get(guild_id)
@@ -73,6 +84,12 @@ class FakeSettingsService:
             settings.auto_voice_limit = changes["auto_voice_limit"]
         if "skill_panel_title" in changes:
             settings.skill_panel_title = changes["skill_panel_title"]
+        if "party_panel_title" in changes:
+            settings.party_panel_title = changes["party_panel_title"]
+        if "skill_prefix" in changes:
+            settings.skill_prefix = changes["skill_prefix"]
+        if "skills_enabled" in changes:
+            settings.skills_enabled = changes["skills_enabled"]
         self.updates.append((guild_id, dict(changes)))
         return settings
 
@@ -243,12 +260,45 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         channel = SimpleNamespace(name="skills")
         guild.text_channels = [channel]
         response = await self.client.put(
-            "/api/guilds/100/settings", json={"skill_panel_title": "My interests"},
+            "/api/guilds/100/settings",
+            json={"skill_panel_title": "My interests", "party_panel_title": "My lobby"},
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["settings"]["skill_panel_title"], "My interests")
+        self.assertEqual(response.json()["settings"]["party_panel_title"], "My lobby")
         skill._refresh_panel.assert_awaited_once()
         party._refresh_panel.assert_awaited_once_with(channel)
+
+    async def test_skill_prefix_and_enabled_refresh_skill_panel_independently_of_party_cog(self):
+        self.authenticate()
+        skill = Mock(spec=SkillCommands)
+        skill._refresh_panel = AsyncMock()
+        # party cog intentionally missing to verify decoupling
+        self.bot.cogs = {"skill": skill}
+        guild = self.bot.get_guild(100)
+        guild.text_channels = [SimpleNamespace(name="skills")]
+
+        res_prefix = await self.client.put(
+            "/api/guilds/100/settings", json={"skill_prefix": "技能："},
+        )
+        res_enabled = await self.client.put(
+            "/api/guilds/100/settings", json={"skills_enabled": False},
+        )
+
+        self.assertEqual(res_prefix.status_code, 200)
+        self.assertEqual(res_enabled.status_code, 200)
+        self.assertEqual(skill._refresh_panel.await_count, 2)
+
+        # Also verify party cog is NOT called on skill-only changes even when loaded
+        party = Mock(spec=PartyCommands)
+        party._refresh_panel = AsyncMock()
+        self.bot.cogs = {"skill": skill, "party": party}
+        res_title = await self.client.put(
+            "/api/guilds/100/settings", json={"skill_panel_title": "Skills only"},
+        )
+        self.assertEqual(res_title.status_code, 200)
+        self.assertEqual(skill._refresh_panel.await_count, 3)
+        party._refresh_panel.assert_not_awaited()
 
     async def test_failed_panel_refresh_reports_saved_settings_and_retries(self):
         self.authenticate()
@@ -260,14 +310,16 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.bot.get_guild(100).text_channels = [SimpleNamespace(name="skills")]
         with self.assertLogs("api.app", level="ERROR"):
             failed = await self.client.put(
-                "/api/guilds/100/settings", json={"skill_panel_title": "My interests"},
+                "/api/guilds/100/settings",
+                json={"skill_panel_title": "My interests", "party_panel_title": "My lobby"},
             )
         self.assertEqual(failed.status_code, 502)
         self.assertIn("Settings were saved", failed.json()["detail"])
         self.assertEqual((await self.settings_service.get(100)).skill_panel_title, "My interests")
         party._refresh_panel.side_effect = None
         retried = await self.client.put(
-            "/api/guilds/100/settings", json={"skill_panel_title": "My interests"},
+            "/api/guilds/100/settings",
+            json={"skill_panel_title": "My interests", "party_panel_title": "My lobby"},
         )
         self.assertEqual(retried.status_code, 200)
         self.assertEqual(party._refresh_panel.await_count, 2)

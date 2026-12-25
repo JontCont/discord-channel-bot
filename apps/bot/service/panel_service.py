@@ -4,21 +4,21 @@ import discord
 from discord.ext import commands
 
 
-async def upsert_panel(
+async def find_panel_message(
     bot: commands.Bot,
     channel: discord.TextChannel,
-    embed: discord.Embed,
-    view: discord.ui.View,
     *,
+    embed_title: str | None = None,
     previous_titles: tuple[str, ...] = (),
     component_prefix: str | None = None,
-) -> discord.Message:
-    if len(embed.description or "") > 4096 or len(embed) > 6000:
-        raise ValueError("Panel text, including dynamic skill rows, exceeds Discord embed limits.")
-
+    message_id: int | None = None,
+) -> discord.Message | None:
+    """Locate an existing bot panel message in pins or recent channel history."""
     def matches(message: discord.Message) -> bool:
         if message.author != bot.user:
             return False
+        if message_id is not None and message.id == message_id:
+            return True
         if component_prefix:
             ids = [
                 component.custom_id
@@ -29,9 +29,10 @@ async def upsert_panel(
             ]
             if ids:
                 return any(custom_id.startswith(component_prefix) for custom_id in ids)
-        return any(
-            item.title in (embed.title, *previous_titles) for item in message.embeds
-        )
+        titles = tuple(title for title in (embed_title, *previous_titles) if title)
+        if not titles:
+            return False
+        return any(item.title in titles for item in message.embeds)
 
     pins = channel.pins()
     if inspect.isawaitable(pins):
@@ -44,6 +45,30 @@ async def upsert_panel(
             if matches(item):
                 message = item
                 break
+    return message
+
+
+async def upsert_panel(
+    bot: commands.Bot,
+    channel: discord.TextChannel,
+    embed: discord.Embed,
+    view: discord.ui.View,
+    *,
+    previous_titles: tuple[str, ...] = (),
+    component_prefix: str | None = None,
+    message_id: int | None = None,
+) -> discord.Message:
+    if len(embed.description or "") > 4096 or len(embed) > 6000:
+        raise ValueError("Panel text, including dynamic skill rows, exceeds Discord embed limits.")
+
+    message = await find_panel_message(
+        bot,
+        channel,
+        embed_title=embed.title,
+        previous_titles=previous_titles,
+        component_prefix=component_prefix,
+        message_id=message_id,
+    )
     if message is None:
         message = await channel.send(embed=embed, view=view)
     else:
